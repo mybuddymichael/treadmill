@@ -1,9 +1,11 @@
 import asyncio
 import sys
+import time
 from datetime import datetime
 from bleak import BleakScanner, BleakClient
 from bleak.backends._manufacturers import MANUFACTURERS
 from bleak.uuids import normalize_uuid_16
+import keyboard
 
 # Bluetooth SIG standard service UUIDs (16-bit)
 FTMS_UUID = normalize_uuid_16(0x1826)  # Fitness Machine Service
@@ -14,6 +16,19 @@ HEART_RATE_UUID = normalize_uuid_16(0x180D)  # Heart Rate
 TREADMILL_DATA_UUID = normalize_uuid_16(0x2ACD)  # Treadmill Data (notify)
 TREADMILL_STATUS_UUID = normalize_uuid_16(0x2ADA)  # Fitness Machine Status (notify)
 TREADMILL_CONTROL_UUID = normalize_uuid_16(0x2AD9)  # Fitness Machine Control Point (write)
+
+
+def mph_to_bytes(mph: float) -> bytes:
+    """Convert mph to 3-byte FTMS protocol format."""
+    value = int(mph * 160)
+    low = value & 0xFF
+    high = (value >> 8) & 0xFF
+    return bytes([0x05, low, high])
+
+
+def validate_speed(mph: float) -> float:
+    """Clamp speed to safe 0.6-1.4 mph range."""
+    return max(0.6, min(1.4, round(mph, 1)))
 
 
 def format_rssi(rssi):
@@ -207,6 +222,103 @@ async def monitor_device(address):
         print(f"Error: {e}")
 
 
+async def control_device(address):
+    """Interactive keyboard control for treadmill speed."""
+    print(f"Connecting to {address}...\n")
+
+    current_speed = 0.6
+
+    def notification_handler(sender, data):
+        """Handle notifications with formatted output."""
+        timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        hex_bytes = " ".join(f"{b:02x}" for b in data)
+
+        char_uuid = sender.uuid.lower()
+        if char_uuid == TREADMILL_DATA_UUID:
+            char_name = "DATA"
+        elif char_uuid == TREADMILL_STATUS_UUID:
+            char_name = "STATUS"
+        else:
+            char_name = char_uuid
+
+        print(f"[{timestamp}] ← {char_name}: {hex_bytes}")
+
+    async def send_speed(client, mph):
+        """Write speed to treadmill."""
+        mph = validate_speed(mph)
+        cmd = mph_to_bytes(mph)
+        hex_str = " ".join(f"{b:02x}" for b in cmd)
+        try:
+            await client.write_gatt_char(TREADMILL_CONTROL_UUID, cmd)
+            print(f"→ Write: {mph:.1f} mph (bytes: {hex_str})")
+        except Exception as e:
+            print(f"✗ Write failed: {e}")
+
+    try:
+        async with BleakClient(address) as client:
+            print(f"Connected: {client.is_connected}\n")
+
+            # Start notifications
+            await client.start_notify(TREADMILL_DATA_UUID, notification_handler)
+            await client.start_notify(TREADMILL_STATUS_UUID, notification_handler)
+            print("Monitoring: 0x2ACD (data), 0x2ADA (status)\n")
+
+            # Send initial speed
+            await send_speed(client, current_speed)
+            print("\nControls: ↑ faster, ↓ slower, q quit")
+            print(f"Current: {current_speed:.1f} mph\n")
+
+            # Keyboard control loop
+            loop = asyncio.get_event_loop()
+            should_exit = False
+            last_command_time = 0
+            MIN_COMMAND_INTERVAL = 0.2
+
+            def on_up():
+                nonlocal current_speed, last_command_time
+                now = time.time()
+                if now - last_command_time < MIN_COMMAND_INTERVAL:
+                    return
+                last_command_time = now
+                current_speed = validate_speed(current_speed + 0.2)
+                asyncio.run_coroutine_threadsafe(send_speed(client, current_speed), loop)
+                print(f"Current: {current_speed:.1f} mph\n")
+
+            def on_down():
+                nonlocal current_speed, last_command_time
+                now = time.time()
+                if now - last_command_time < MIN_COMMAND_INTERVAL:
+                    return
+                last_command_time = now
+                current_speed = validate_speed(current_speed - 0.2)
+                asyncio.run_coroutine_threadsafe(send_speed(client, current_speed), loop)
+                print(f"Current: {current_speed:.1f} mph\n")
+
+            def on_quit():
+                nonlocal should_exit
+                should_exit = True
+                print("\nExiting...")
+
+            keyboard.on_press_key("up", lambda _: on_up())
+            keyboard.on_press_key("down", lambda _: on_down())
+            keyboard.on_press_key("q", lambda _: on_quit())
+
+            # Keep connection alive
+            try:
+                while not should_exit:
+                    await asyncio.sleep(0.1)
+            except KeyboardInterrupt:
+                print("\nStopping...")
+            finally:
+                print("Returning to minimum speed...")
+                await send_speed(client, 0.6)
+
+    except Exception as e:
+        print(f"Error: {e}")
+    finally:
+        keyboard.unhook_all()
+
+
 async def main():
     """Main entry point."""
     if len(sys.argv) > 1:
@@ -220,8 +332,13 @@ async def main():
                 print("Usage: python main.py monitor <ADDRESS>")
                 sys.exit(1)
             await monitor_device(sys.argv[2])
+        elif sys.argv[1] == "control":
+            if len(sys.argv) < 3:
+                print("Usage: python main.py control <ADDRESS>")
+                sys.exit(1)
+            await control_device(sys.argv[2])
         else:
-            print("Usage: python main.py [scan|inspect <ADDRESS>|monitor <ADDRESS>]")
+            print("Usage: python main.py [scan|inspect <ADDRESS>|monitor <ADDRESS>|control <ADDRESS>]")
             sys.exit(1)
     else:
         await scan()

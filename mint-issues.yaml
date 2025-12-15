@@ -21,6 +21,30 @@ issues:
     - ryv
     comments:
     - Create automation script that randomly varies speed within configured range at regular intervals (e.g., every 30s)
+  68j:
+    id: 68j
+    title: Test speed control write operations
+    status: open
+    created_at: 2025-12-15T14:10:02.027276-08:00
+    updated_at: 2025-12-15T14:31:35.545729-08:00
+    depends_on:
+    - 9k7
+    - 9k7
+    blocks:
+    - r
+    comments:
+    - "Confirm write protocol by testing speed commands on 0x2AD9 control point characteristic.\n\nTest plan:\n1. Add write function to main.py\n2. Write current speed value (no-op test) - safest first test\n3. Write small speed change (0.6→0.8 mph) to verify control\n4. Confirm treadmill responds to write commands\n\nExpected format: 05 [low_byte] [high_byte] (16-bit little-endian, mph × 160)\nTarget characteristic: 0x2AD9 (Fitness Machine Control Point)\n\nSafety: Test incrementally, small changes only in 0.6-1.4 mph range."
+  9k7:
+    id: 9k7
+    title: Fix keyboard library key mapping error
+    status: open
+    created_at: 2025-12-15T14:31:00.192951-08:00
+    updated_at: 2025-12-15T14:31:35.545729-08:00
+    blocks:
+    - 68j
+    - 68j
+    comments:
+    - "The keyboard.on_press_key() function fails with ValueError for 'q' key on macOS:\n\nError: (\"Key 'q' is not mapped to any known key.\", ValueError('Unrecognized character: q'))\n\nThis occurs when running the control command. Need to investigate alternative keyboard input methods:\n- pynput library\n- aioconsole for async stdin\n- raw terminal input with termios\n\nMust support arrow keys (↑/↓) and quit command on macOS."
   qwb:
     id: qwb
     title: Inspect device services and characteristics
@@ -38,9 +62,10 @@ issues:
     title: Reverse engineer speed control characteristic
     status: open
     created_at: 2025-12-15T13:07:02.275076-08:00
-    updated_at: 2025-12-15T13:07:06.323791-08:00
+    updated_at: 2025-12-15T14:10:02.027277-08:00
     depends_on:
     - qwb
+    - 68j
     blocks:
     - 5u3
     comments:

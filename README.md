@@ -4,6 +4,26 @@
 
 Automatically vary walking pad speed randomly within a fixed range to alter step cadence while walking.
 
+## Quick Start
+
+**Device:** URTM030
+**Address:** `12345678-1234-1234-1234-1234567890AB`
+
+**Commands:**
+```bash
+# Scan for devices
+uv run python main.py
+
+# Inspect device services
+uv run python main.py inspect 12345678-1234-1234-1234-1234567890AB
+
+# Monitor notifications
+uv run python main.py monitor 12345678-1234-1234-1234-1234567890AB
+
+# Interactive keyboard control (↑/↓ arrows, q to quit)
+uv run python main.py control 12345678-1234-1234-1234-1234567890AB
+```
+
 
 ## Approach
 
