@@ -39,11 +39,33 @@ asyncio.run(scan())
 ```
 
 
-### 3. Reverse Engineer Speed Control
+### 3. Reverse Engineer Speed Control ✅
 
-- Look for **writable characteristics** (likely speed control)
-- Monitor **notifications** while using treadmill's app/remote
-- Test sending different byte values to writable UUIDs
+**Device:** URTM030 (12345678-1234-1234-1234-1234567890AB)
+
+**FTMS Characteristics:**
+- `0x2ACD` - Treadmill Data (notify)
+- `0x2ADA` - Fitness Machine Status (notify)
+- `0x2AD9` - Fitness Machine Control Point (write)
+
+**Speed Protocol Discovered:**
+
+STATUS format: `05 [low_byte] [high_byte]`
+- 16-bit little-endian speed value
+- Formula: `speed_value = mph × 160`
+
+**Tested Speeds:**
+```
+0.6 mph: 05 60 00  (0x0060 = 96)
+0.8 mph: 05 80 00  (0x0080 = 128)
+1.0 mph: 05 a0 00  (0x00a0 = 160)
+1.2 mph: 05 c1 00  (0x00c1 = 193)
+1.4 mph: 05 e1 00  (0x00e1 = 225)
+1.6 mph: 05 01 01  (0x0101 = 257)
+1.8 mph: 05 21 01  (0x0121 = 289)
+```
+
+**Working Range:** 0.6-1.4 mph (96-225 / 0x60-0xe1)
 
 
 ### 4. Automate Random Speed Changes
