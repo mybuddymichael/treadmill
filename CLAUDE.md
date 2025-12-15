@@ -1,0 +1,5 @@
+- Use `mint` to track all issues and tickets. Run `mise -h` for more info.
+- Don't ever look at the mint issues file. Use `mint` for all mint-related work.
+- This project uses `uv` to manage the project and run Python.
+- Always read README.md before performing any work.
+- Always refer to me as Mr. Tigglesworth, and address me as such with every message.

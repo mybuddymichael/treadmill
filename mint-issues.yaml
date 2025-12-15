@@ -1,0 +1,59 @@
+prefix: ""
+issues:
+  04w:
+    id: 04w
+    title: Setup Bluetooth tools and libraries
+    status: closed
+    created_at: 2025-12-15T13:06:46.435845-08:00
+    updated_at: 2025-12-15T13:17:55.522846-08:00
+    blocks:
+    - yde
+    comments:
+    - "Install required tools: blueutil (brew install blueutil), LightBlue app, and Python bleak library (pip install bleak)"
+    - Install bleak Python library for programmatic BLE control (uv add bleak)
+  5u3:
+    id: 5u3
+    title: Implement random speed variation loop
+    status: open
+    created_at: 2025-12-15T13:07:06.32379-08:00
+    updated_at: 2025-12-15T13:07:06.323792-08:00
+    depends_on:
+    - ryv
+    comments:
+    - Create automation script that randomly varies speed within configured range at regular intervals (e.g., every 30s)
+  qwb:
+    id: qwb
+    title: Inspect device services and characteristics
+    status: open
+    created_at: 2025-12-15T13:06:58.022493-08:00
+    updated_at: 2025-12-15T13:07:02.275077-08:00
+    depends_on:
+    - yde
+    blocks:
+    - ryv
+    comments:
+    - Connect to device and enumerate all BLE services/characteristics, noting UUIDs and properties (readable/writable/notifiable)
+  ryv:
+    id: ryv
+    title: Reverse engineer speed control characteristic
+    status: open
+    created_at: 2025-12-15T13:07:02.275076-08:00
+    updated_at: 2025-12-15T13:07:06.323791-08:00
+    depends_on:
+    - qwb
+    blocks:
+    - 5u3
+    comments:
+    - Identify writable characteristic for speed control by monitoring notifications during app usage and testing byte values on writable UUIDs
+  yde:
+    id: yde
+    title: Scan for walking pad Bluetooth device
+    status: open
+    created_at: 2025-12-15T13:06:53.550863-08:00
+    updated_at: 2025-12-15T13:06:58.022494-08:00
+    depends_on:
+    - 04w
+    blocks:
+    - qwb
+    comments:
+    - Run BleakScanner to discover the walking pad's Bluetooth address and name
