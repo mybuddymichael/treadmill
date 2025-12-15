@@ -1,12 +1,128 @@
 import asyncio
-from bleak import BleakScanner
+import sys
+from bleak import BleakScanner, BleakClient
+from bleak.backends._manufacturers import MANUFACTURERS
+from bleak.uuids import normalize_uuid_16
+
+# Bluetooth SIG standard service UUIDs (16-bit)
+FTMS_UUID = normalize_uuid_16(0x1826)  # Fitness Machine Service
+DEVICE_INFO_UUID = normalize_uuid_16(0x180A)  # Device Information
+HEART_RATE_UUID = normalize_uuid_16(0x180D)  # Heart Rate
+
+
+def format_rssi(rssi):
+    """Convert RSSI to visual indicator."""
+    if rssi > -60:
+        return f"{rssi} dBm [Strong]"
+    elif rssi > -80:
+        return f"{rssi} dBm [Medium]"
+    else:
+        return f"{rssi} dBm [Weak]"
+
+
+def format_manufacturer_data(manufacturer_data):
+    """Decode manufacturer data using official Bluetooth SIG assignments."""
+    if not manufacturer_data:
+        return "None"
+
+    lines = []
+    for mfg_id, data in manufacturer_data.items():
+        name = MANUFACTURERS.get(mfg_id, f"Unknown")
+        hex_data = data.hex()
+        if name == "Unknown":
+            lines.append(f"0x{mfg_id:04X}: {hex_data}")
+        else:
+            lines.append(f"{name} (0x{mfg_id:04X}): {hex_data}")
+    return "\n  ".join(lines)
+
+
+def format_service_uuids(service_uuids):
+    """Format service UUIDs and highlight fitness services."""
+    if not service_uuids:
+        return "None"
+
+    lines = []
+    for uuid in service_uuids:
+        uuid_lower = uuid.lower()
+        if uuid_lower == FTMS_UUID:
+            lines.append(f"{uuid} (Fitness Machine) ← LIKELY TREADMILL!")
+        elif uuid_lower == DEVICE_INFO_UUID:
+            lines.append(f"{uuid} (Device Information)")
+        elif uuid_lower == HEART_RATE_UUID:
+            lines.append(f"{uuid} (Heart Rate)")
+        else:
+            lines.append(uuid)
+    return "\n  ".join(lines)
 
 
 async def scan():
-    devices = await BleakScanner.discover()
-    for d in devices:
-        print(f"{d.name}: {d.address}")
+    """Scan for BLE devices with detailed advertisement data."""
+    print("Scanning for BLE devices...\n")
+
+    devices = await BleakScanner.discover(return_adv=True)
+
+    # Sort by RSSI (strongest first)
+    # devices is dict[str, tuple[BLEDevice, AdvertisementData]]
+    sorted_devices = sorted(devices.values(), key=lambda x: x[1].rssi, reverse=True)
+
+    if not sorted_devices:
+        print("No devices found.")
+        return
+
+    for idx, (device, adv_data) in enumerate(sorted_devices, 1):
+        print(f"=== Device {idx} ===")
+        print(f"Name: {device.name or 'Unknown'}")
+        print(f"Address: {device.address}")
+        print(f"RSSI: {format_rssi(adv_data.rssi)}")
+
+        if adv_data.local_name and adv_data.local_name != device.name:
+            print(f"Local Name: {adv_data.local_name}")
+
+        print(f"Services:\n  {format_service_uuids(adv_data.service_uuids)}")
+        print(f"Manufacturer:\n  {format_manufacturer_data(adv_data.manufacturer_data)}")
+
+        if adv_data.tx_power is not None:
+            print(f"TX Power: {adv_data.tx_power} dBm")
+
+        print()
+
+
+async def inspect_device(address):
+    """Inspect a specific device's services and characteristics."""
+    print(f"Connecting to {address}...\n")
+
+    try:
+        async with BleakClient(address) as client:
+            print(f"Connected: {client.is_connected}\n")
+
+            for service in client.services:
+                print(f"[Service] {service.uuid}")
+                if service.description != "Unknown":
+                    print(f"  Description: {service.description}")
+
+                for char in service.characteristics:
+                    props = ", ".join(char.properties)
+                    print(f"  [Char] {char.uuid}")
+                    if char.description != "Unknown":
+                        print(f"    Description: {char.description}")
+                    print(f"    Properties: {props}")
+
+                print()
+
+    except Exception as e:
+        print(f"Error: {e}")
+
+
+async def main():
+    """Main entry point."""
+    if len(sys.argv) > 1 and sys.argv[1] == "inspect":
+        if len(sys.argv) < 3:
+            print("Usage: python main.py inspect <ADDRESS>")
+            sys.exit(1)
+        await inspect_device(sys.argv[2])
+    else:
+        await scan()
 
 
 if __name__ == "__main__":
-    asyncio.run(scan())
+    asyncio.run(main())
