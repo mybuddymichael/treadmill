@@ -180,9 +180,6 @@ func monitorDevice(addrStr string) {
 
 	ftmsService := services[0]
 
-	// Track notification counts
-	notificationCounts := make(map[string]int)
-
 	// Characteristics to monitor
 	charsToMonitor := []struct {
 		uuid string
@@ -204,9 +201,6 @@ func monitorDevice(addrStr string) {
 
 		err = char.EnableNotifications(func(buf []byte) {
 			timestamp := time.Now().Format("15:04:05.000")
-
-			// Track count
-			notificationCounts[charInfo.name]++
 
 			// Decode based on characteristic
 			var decoded string
@@ -242,10 +236,6 @@ func monitorDevice(addrStr string) {
 	<-sigChan
 
 	fmt.Println("\n\n=== MONITORING STOPPED ===")
-	fmt.Println("Notification counts:")
-	for name, count := range notificationCounts {
-		fmt.Printf("  %s: %d\n", name, count)
-	}
 }
 
 func inspectDevice(addrStr string) {
