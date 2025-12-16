@@ -16,12 +16,17 @@ issues:
     title: Implement FTMS speed control protocol
     status: open
     created_at: 2025-12-15T22:06:21.288457-08:00
-    updated_at: 2025-12-15T22:06:55.291894-08:00
+    updated_at: 2025-12-16T09:58:20.994487-08:00
     depends_on:
     - 3cy
     blocks:
     - p8uq
     - 5u3
+    - qg06
+    - qzy2
+    - ndep
+    - jvnx
+    - qg06
     comments:
     - "Convert mph to FTMS byte protocol: opcode 0x02 for Set Target Speed, speed in 0.01 km/h units (little-endian). Write to FTMS control characteristic UUID 0x2AD9. Add speed validation to clamp 0.6-1.4 mph range."
   0m4v:
@@ -38,9 +43,9 @@ issues:
   0p05:
     id: 0p05
     title: Add panic recovery in notification callbacks
-    status: open
+    status: closed
     created_at: 2025-12-16T07:58:25.101833-08:00
-    updated_at: 2025-12-16T07:58:41.089395-08:00
+    updated_at: 2025-12-16T09:56:17.789079-08:00
     depends_on:
     - cv7g
     comments:
@@ -215,6 +220,26 @@ issues:
     - 24y6
     comments:
     - "Checks 'len(data) < 8' but FTMS spec expects exactly 8 bytes. Edge case handling unclear. Fix: Use explicit check 'len(data) \\!= 8' for clarity."
+  jvnx:
+    id: jvnx
+    title: Test FTMS speed control protocol
+    status: open
+    created_at: 2025-12-16T09:58:18.583863-08:00
+    updated_at: 2025-12-16T09:58:18.583865-08:00
+    depends_on:
+    - 09l
+    comments:
+    - Add unit and integration tests for FTMS speed control write operations and key handling
+  ndep:
+    id: ndep
+    title: Implement enter key pause/resume
+    status: open
+    created_at: 2025-12-16T09:58:18.465202-08:00
+    updated_at: 2025-12-16T09:58:18.465203-08:00
+    depends_on:
+    - 09l
+    comments:
+    - Implement enter key binding to toggle pause/resume state in control subcommand
   p5e8:
     id: p5e8
     title: Fix off-by-one error in decoder bounds checks
@@ -246,6 +271,19 @@ issues:
     updated_at: 2025-12-16T07:58:25.645373-08:00
     comments:
     - "Magic number 512 in inspectDevice with no justification. May be insufficient or wasteful. Fix: Define constant with rationale or query characteristic max length."
+  qg06:
+    id: qg06
+    title: Add control subcommand skeleton
+    status: open
+    created_at: 2025-12-16T09:58:18.226344-08:00
+    updated_at: 2025-12-16T09:58:20.994487-08:00
+    depends_on:
+    - 09l
+    - 09l
+    blocks:
+    - qzy2
+    comments:
+    - Create control subcommand skeleton with arrow key and enter key bindings
   qsgi:
     id: qsgi
     title: Document magic numbers in FTMS decoders
@@ -266,6 +304,17 @@ issues:
     - ryv
     comments:
     - Connect to device and enumerate all BLE services/characteristics, noting UUIDs and properties (readable/writable/notifiable)
+  qzy2:
+    id: qzy2
+    title: Implement arrow key speed control
+    status: open
+    created_at: 2025-12-16T09:58:18.34577-08:00
+    updated_at: 2025-12-16T09:58:20.875641-08:00
+    depends_on:
+    - 09l
+    - qg06
+    comments:
+    - Handle arrow up/down keys to increment/decrement speed, integrate with FTMS speed control protocol
   rpt:
     id: rpt
     title: Monitor FTMS notifications

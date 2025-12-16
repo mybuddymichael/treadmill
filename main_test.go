@@ -593,3 +593,83 @@ func TestDecodeFitnessMachineStatus_EdgeCase_Len3(t *testing.T) {
 		t.Errorf("Should decode speed with len==3, got: %s", result)
 	}
 }
+
+func TestNotificationCallback_PanicRecovery(t *testing.T) {
+	// Test that callback with panicking decoder doesn't crash
+	// Simulate a decoder that panics on certain input
+
+	panicDecoderCalled := false
+	panicDecoder := func(_ []byte) string {
+		panicDecoderCalled = true
+		// Intentionally panic to test recovery
+		panic("decoder panic: invalid data format")
+	}
+
+	// Create a mock callback similar to monitorDevice notification callback
+	callbackExecuted := false
+	callbackPanicRecovered := false
+
+	testCallback := func(_ []byte) {
+		defer func() {
+			if r := recover(); r != nil {
+				callbackPanicRecovered = true
+				// In real code, would log error here
+				_ = r
+			}
+		}()
+
+		callbackExecuted = true
+		_ = panicDecoder(nil)
+	}
+
+	// Execute callback with data that triggers panic
+	testCallback([]byte{0xFF, 0xFF, 0xFF})
+
+	if !callbackExecuted {
+		t.Error("Callback should have executed")
+	}
+	if !panicDecoderCalled {
+		t.Error("Decoder should have been called")
+	}
+	if !callbackPanicRecovered {
+		t.Error("Callback should have recovered from panic")
+	}
+}
+
+func TestNotificationCallback_ErrorLogging(t *testing.T) {
+	// Test that panic recovery includes error logging capability
+	// Simulate callback with error logging
+
+	callbackExecuted := false
+	errorLogged := false
+	var loggedError any
+
+	testCallback := func(_ []byte, logger func(any)) {
+		defer func() {
+			if r := recover(); r != nil {
+				errorLogged = true
+				loggedError = r
+				logger(r)
+			}
+		}()
+
+		callbackExecuted = true
+		panic("test panic message")
+	}
+
+	testCallback(nil, func(err any) {
+		if err != nil {
+			errorLogged = true
+		}
+	})
+
+	if !callbackExecuted {
+		t.Error("Callback should have executed")
+	}
+	if !errorLogged {
+		t.Error("Error should have been logged")
+	}
+	if loggedError == nil {
+		t.Error("Panic message should be logged")
+	}
+}

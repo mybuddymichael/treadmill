@@ -326,7 +326,7 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 		err := captured.Char.EnableNotifications(func(buf []byte) {
 			defer func() {
 				if r := recover(); r != nil {
-					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic: %v\n", r)
+					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic in %s: %v\n", captured.UUID, r)
 				}
 			}()
 
@@ -352,9 +352,17 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 
 			timestamp := time.Now().Format("15:04:05.000")
 
-			// Use decoder for characteristic
+			// Use decoder for characteristic with panic recovery
 			decoder := getDecoderForUUID(captured.UUID)
-			decoded := decoder(buf)
+			var decoded string
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						decoded = fmt.Sprintf("[DECODER ERROR] %v (data: % x)", r, buf)
+					}
+				}()
+				decoded = decoder(buf)
+			}()
 
 			fmt.Printf("[%s] %s | %s\n", timestamp, captured.CharName, decoded)
 		})
