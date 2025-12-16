@@ -199,8 +199,8 @@ func TestDecodeFitnessMachineStatus_EndWorkout(t *testing.T) {
 	data := []byte{0x02, 0x01}
 	result := decodeFitnessMachineStatus(data)
 
-	if !strings.Contains(result, "Stopped/Paused") && !strings.Contains(result, "End Workout") {
-		t.Errorf("Expected status name for 02 01, got: %s", result)
+	if !strings.Contains(result, "Workout Ended") {
+		t.Errorf("Expected 'Workout Ended' for 02 01, got: %s", result)
 	}
 	if !strings.Contains(result, "0x02") {
 		t.Errorf("Expected opcode 0x02 in output, got: %s", result)
@@ -460,5 +460,136 @@ func TestIsVendorDebugLog_ShortData(t *testing.T) {
 func TestIsVendorDebugLog_EmptyData(t *testing.T) {
 	if isVendorDebugLog([]byte{}) {
 		t.Errorf("Expected false for empty data, got true")
+	}
+}
+
+// Edge case tests for bounds checking
+func TestDecodeTreadmillData_EdgeCase_Len14(t *testing.T) {
+	// Boundary test: len==14 (one byte short)
+	// decodeTreadmillData checks len < 15, accesses data[14]
+	// With len==14, accessing data[14] would panic if bounds check is wrong
+	data := []byte{0x00, 0x02, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2D}
+	result := decodeTreadmillData(data)
+
+	// Should return hex-only (no decode) for short data
+	if strings.Contains(result, "Speed:") {
+		t.Errorf("Should not decode with len==14, got: %s", result)
+	}
+	if !strings.Contains(result, "2d") {
+		t.Errorf("Should show hex for short data, got: %s", result)
+	}
+}
+
+func TestDecodeTreadmillData_EdgeCase_Len15(t *testing.T) {
+	// Boundary test: len==15 (exact boundary)
+	data := []byte{0x00, 0x02, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x00, 0x00}
+	result := decodeTreadmillData(data)
+
+	// Should decode successfully
+	if !strings.Contains(result, "Speed:") {
+		t.Errorf("Should decode with len==15, got: %s", result)
+	}
+	if !strings.Contains(result, "1.60 km/h") {
+		t.Errorf("Should show speed correctly, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineFeatures_EdgeCase_Len7(t *testing.T) {
+	// Boundary test: len==7 (one byte short)
+	// decodeFitnessMachineFeatures checks len < 8, accesses data[7]
+	data := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+	result := decodeFitnessMachineFeatures(data)
+
+	// Should return empty for short data
+	if result != "" {
+		t.Errorf("Should return empty string for len==7, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineFeatures_EdgeCase_Len8(t *testing.T) {
+	// Boundary test: len==8 (exact boundary)
+	data := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+	result := decodeFitnessMachineFeatures(data)
+
+	// Should decode successfully
+	if result == "" {
+		t.Errorf("Should decode with len==8, got empty string")
+	}
+	if !strings.Contains(result, "Features:") {
+		t.Errorf("Should show features header with len==8, got: %s", result)
+	}
+}
+
+func TestDecodeSupportedSpeedRange_EdgeCase_Len5(t *testing.T) {
+	// Boundary test: len==5 (one byte short)
+	// decodeSupportedSpeedRange checks len < 6, accesses data[5]
+	data := []byte{0x60, 0x00, 0xA0, 0x00, 0xC1}
+	result := decodeSupportedSpeedRange(data)
+
+	// Should return empty for short data
+	if result != "" {
+		t.Errorf("Should return empty string for len==5, got: %s", result)
+	}
+}
+
+func TestDecodeSupportedSpeedRange_EdgeCase_Len6(t *testing.T) {
+	// Boundary test: len==6 (exact boundary)
+	// Min: 0x0060 = 96 (0.96 km/h), Max: 0x00A0 = 160 (1.60 km/h), Step: 0x00C1 = 193 (1.93 km/h)
+	data := []byte{0x60, 0x00, 0xA0, 0x00, 0xC1, 0x00}
+	result := decodeSupportedSpeedRange(data)
+
+	// Should decode successfully
+	if result == "" {
+		t.Errorf("Should decode with len==6, got empty string")
+	}
+	if !strings.Contains(result, "Min:") {
+		t.Errorf("Should show min with len==6, got: %s", result)
+	}
+	if !strings.Contains(result, "0.96 km/h") {
+		t.Errorf("Should show min speed correctly, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_EdgeCase_Len1(t *testing.T) {
+	// Boundary test: len==1 (exact minimum)
+	// decodeFitnessMachineStatus checks len < 1 but accesses data[1] and data[2] conditionally
+	data := []byte{0x05}
+	result := decodeFitnessMachineStatus(data)
+
+	// Should handle gracefully (no speed decode attempt)
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Should decode opcode with len==1, got: %s", result)
+	}
+	if strings.Contains(result, "mph") {
+		t.Errorf("Should not attempt speed decode with insufficient data, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_EdgeCase_Len2(t *testing.T) {
+	// Boundary test: len==2 (short for Target Speed Changed)
+	// Speed requires data[1] and data[2], so len==2 is still short
+	data := []byte{0x05, 0xA0}
+	result := decodeFitnessMachineStatus(data)
+
+	// Should decode opcode but not speed (needs len >= 3)
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Should decode opcode, got: %s", result)
+	}
+	if strings.Contains(result, "mph") {
+		t.Errorf("Should not decode speed with len==2, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_EdgeCase_Len3(t *testing.T) {
+	// Boundary test: len==3 (exact for Target Speed Changed)
+	data := []byte{0x05, 0xA0, 0x00}
+	result := decodeFitnessMachineStatus(data)
+
+	// Should decode successfully with speed
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Should decode opcode, got: %s", result)
+	}
+	if !strings.Contains(result, "mph") {
+		t.Errorf("Should decode speed with len==3, got: %s", result)
 	}
 }

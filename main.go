@@ -703,6 +703,11 @@ func decodeFitnessMachineStatus(data []byte) string {
 		return fmt.Sprintf("%s → Unknown (0x%02x)", hex, opCode)
 	}
 
+	// Special handling for 0x02: distinguish between pause (02 02) and workout ended (02 01)
+	if opCode == 0x02 && len(data) >= 2 && data[1] == 0x01 {
+		msg = "Workout Ended"
+	}
+
 	// Decode speed for Target Speed Changed (0x05)
 	if opCode == 0x05 && len(data) >= 3 {
 		speed := uint16(data[1]) | uint16(data[2])<<8
