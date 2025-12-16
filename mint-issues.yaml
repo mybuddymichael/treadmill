@@ -124,13 +124,14 @@ issues:
   63uj:
     id: 63uj
     title: Add BLE disconnection on exit
-    status: open
+    status: closed
     created_at: 2025-12-16T07:58:24.265158-08:00
-    updated_at: 2025-12-16T07:58:40.565941-08:00
+    updated_at: 2025-12-16T09:12:15.871481-08:00
     depends_on:
     - cv7g
     comments:
     - "monitorDevice() never calls device.Disconnect() on Ctrl+C. Risks: connection stays active draining battery, BLE stack resource leaks, device may reject new connections. Fix: Add defer or explicit disconnect in signal handler."
+    - Added defer blocks in monitorDevice() and inspectDevice() to ensure device.Disconnect() is called on exit. Both functions now wrap errors during disconnection and log to stderr. Graceful cleanup prevents battery drain and BLE stack resource leaks.
   68j:
     id: 68j
     title: Test speed control write operations
@@ -166,9 +167,9 @@ issues:
   cv7g:
     id: cv7g
     title: Replace panic with graceful error handling
-    status: open
+    status: closed
     created_at: 2025-12-16T07:58:24.596197-08:00
-    updated_at: 2025-12-16T07:58:49.416741-08:00
+    updated_at: 2025-12-16T09:12:13.510343-08:00
     blocks:
     - 63uj
     - 0p05
@@ -176,6 +177,7 @@ issues:
     - 41vm
     comments:
     - "must() panics on BLE errors, crashing app while treadmill may be running. Unsafe for physical device control. Fix: Return errors instead of panic, ensure graceful shutdown with device cleanup."
+    - Removed must() helper function. Refactored all error-prone functions (scanDevices, connectDevice, findCharacteristic, monitorDevice, inspectDevice) to return errors instead of panicking. Added proper error wrapping with fmt.Errorf throughout. Updated callers to handle returned errors appropriately.
   eq2y:
     id: eq2y
     title: Extract notification callback to named function

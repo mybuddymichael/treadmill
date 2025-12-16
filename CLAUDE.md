@@ -1,3 +1,4 @@
+- Be extremely concise. Sacrifice grammar for the sake of brevity.
 - Always read README.md before starting a task.
 - Always include tests for new code.
 - Always use RGR, even for smaller changes. Write tests first. Confirm they fail. Write the code to make them pass. Confirm they pass.

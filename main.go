@@ -73,35 +73,41 @@ var characteristicNames = map[string]string{
 }
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	// Enable BLE stack
-	must("enable BLE stack", adapter.Enable())
+	if err := adapter.Enable(); err != nil {
+		return fmt.Errorf("enable BLE stack: %w", err)
+	}
 
 	if len(os.Args) < 2 {
-		scanDevices()
-		return
+		return scanDevices()
 	}
 
 	cmd := os.Args[1]
 	switch cmd {
 	case "inspect":
 		if len(os.Args) < 3 {
-			fmt.Println("Usage: tread inspect <ADDRESS>")
-			os.Exit(1)
+			return fmt.Errorf("usage: tread inspect <ADDRESS>")
 		}
-		inspectDevice(os.Args[2])
+		return inspectDevice(os.Args[2])
 	case "monitor":
 		if len(os.Args) < 3 {
-			fmt.Println("Usage: tread monitor <ADDRESS>")
-			os.Exit(1)
+			return fmt.Errorf("usage: tread monitor <ADDRESS>")
 		}
-		monitorDevice(os.Args[2])
+		return monitorDevice(os.Args[2])
 	default:
 		// Backward compat: bare address calls inspect
-		inspectDevice(cmd)
+		return inspectDevice(cmd)
 	}
 }
 
-func scanDevices() {
+func scanDevices() error {
 	fmt.Println("Scanning for BLE devices...")
 
 	// Track seen devices
@@ -129,11 +135,14 @@ func scanDevices() {
 
 	// Scan for 2 seconds then stop
 	time.Sleep(2 * time.Second)
-	must("stop scan", adapter.StopScan())
+	if err := adapter.StopScan(); err != nil {
+		return fmt.Errorf("stop scan: %w", err)
+	}
 	fmt.Printf("\nFound %d unique devices\n", len(seen))
+	return nil
 }
 
-func connectDevice(addrStr string) *bluetooth.Device {
+func connectDevice(addrStr string) (*bluetooth.Device, error) {
 	// Parse address (UUID on macOS)
 	var addr bluetooth.Address
 	addr.Set(addrStr)
@@ -141,27 +150,53 @@ func connectDevice(addrStr string) *bluetooth.Device {
 	// Connect to device
 	fmt.Println("Connecting...")
 	device, err := connector.Connect(addr, bluetooth.ConnectionParams{})
-	must("connect", err)
+	if err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
 
-	return device
+	return device, nil
 }
 
-func findCharacteristic(service bluetooth.DeviceService, uuid string) *bluetooth.DeviceCharacteristic {
+// DeviceService abstracts BLE service operations for testing
+type DeviceService interface {
+	DiscoverCharacteristics(uuids []bluetooth.UUID) ([]bluetooth.DeviceCharacteristic, error)
+}
+
+// bluetoothDeviceService wraps bluetooth.DeviceService to implement DeviceService interface
+type bluetoothDeviceService struct {
+	bluetooth.DeviceService
+}
+
+func (s bluetoothDeviceService) DiscoverCharacteristics(uuids []bluetooth.UUID) ([]bluetooth.DeviceCharacteristic, error) {
+	return s.DeviceService.DiscoverCharacteristics(uuids)
+}
+
+func findCharacteristic(service DeviceService, uuid string) (*bluetooth.DeviceCharacteristic, error) {
 	chars, err := service.DiscoverCharacteristics(nil)
-	must("discover characteristics", err)
+	if err != nil {
+		return nil, fmt.Errorf("discover characteristics: %w", err)
+	}
 
 	for _, char := range chars {
 		if char.UUID().String() == uuid {
-			return &char
+			return &char, nil
 		}
 	}
-	return nil
+	return nil, fmt.Errorf("characteristic %s not found", uuid)
 }
 
-func monitorDevice(addrStr string) {
+func monitorDevice(addrStr string) error {
 	fmt.Printf("Connecting to %s...\n\n", addrStr)
 
-	device := connectDevice(addrStr)
+	device, err := connectDevice(addrStr)
+	if err != nil {
+		return fmt.Errorf("connect device: %w", err)
+	}
+	defer func() {
+		if err := device.Disconnect(); err != nil {
+			fmt.Fprintf(os.Stderr, "Disconnect error: %v\n", err)
+		}
+	}()
 	fmt.Printf("Connected\n\n")
 
 	// Discover FTMS service
@@ -171,11 +206,12 @@ func monitorDevice(addrStr string) {
 			0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
 		}),
 	})
-	must("discover FTMS service", err)
+	if err != nil {
+		return fmt.Errorf("discover FTMS service: %w", err)
+	}
 
 	if len(services) == 0 {
-		fmt.Println("ERROR: FTMS service not found!")
-		os.Exit(1)
+		return fmt.Errorf("FTMS service not found")
 	}
 
 	ftmsService := services[0]
@@ -192,14 +228,19 @@ func monitorDevice(addrStr string) {
 	monitored := 0
 
 	for _, charInfo := range charsToMonitor {
-		char := findCharacteristic(ftmsService, charInfo.uuid)
-
-		if char == nil {
-			fmt.Printf("✗ %s not found\n", charInfo.uuid)
+		char, err := findCharacteristic(bluetoothDeviceService{ftmsService}, charInfo.uuid)
+		if err != nil {
+			fmt.Printf("✗ %s: %v\n", charInfo.uuid, err)
 			continue
 		}
 
 		err = char.EnableNotifications(func(buf []byte) {
+			defer func() {
+				if r := recover(); r != nil {
+					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic: %v\n", r)
+				}
+			}()
+
 			timestamp := time.Now().Format("15:04:05.000")
 
 			// Decode based on characteristic
@@ -222,8 +263,7 @@ func monitorDevice(addrStr string) {
 	}
 
 	if monitored == 0 {
-		fmt.Println("\nNo characteristics to monitor!")
-		os.Exit(1)
+		return fmt.Errorf("no characteristics to monitor")
 	}
 
 	fmt.Println("\n=== MONITORING ACTIVE ===")
@@ -236,18 +276,29 @@ func monitorDevice(addrStr string) {
 	<-sigChan
 
 	fmt.Println("\n\n=== MONITORING STOPPED ===")
+	return nil
 }
 
-func inspectDevice(addrStr string) {
+func inspectDevice(addrStr string) error {
 	fmt.Printf("Inspecting device: %s\n\n", addrStr)
 
-	device := connectDevice(addrStr)
+	device, err := connectDevice(addrStr)
+	if err != nil {
+		return fmt.Errorf("connect device: %w", err)
+	}
+	defer func() {
+		if err := device.Disconnect(); err != nil {
+			fmt.Fprintf(os.Stderr, "Disconnect error: %v\n", err)
+		}
+	}()
 
 	// Discover services
 	fmt.Println("Discovering services...")
 	fmt.Println()
 	services, err := device.DiscoverServices(nil)
-	must("discover services", err)
+	if err != nil {
+		return fmt.Errorf("discover services: %w", err)
+	}
 
 	// Iterate through services
 	for _, service := range services {
@@ -261,7 +312,9 @@ func inspectDevice(addrStr string) {
 
 		// Discover characteristics
 		chars, err := service.DiscoverCharacteristics(nil)
-		must("discover characteristics", err)
+		if err != nil {
+			return fmt.Errorf("discover characteristics: %w", err)
+		}
 
 		for _, char := range chars {
 			uuid := char.UUID().String()
@@ -308,6 +361,7 @@ func inspectDevice(addrStr string) {
 		}
 		fmt.Println()
 	}
+	return nil
 }
 
 func decodeFitnessMachineFeatures(data []byte) string {
@@ -491,10 +545,4 @@ func decodeFitnessMachineStatus(data []byte) string {
 		return fmt.Sprintf("%s → %s (0x%02x)", hex, msg, opCode)
 	}
 	return fmt.Sprintf("%s → Unknown (0x%02x)", hex, opCode)
-}
-
-func must(action string, err error) {
-	if err != nil {
-		panic("failed to " + action + ": " + err.Error())
-	}
 }

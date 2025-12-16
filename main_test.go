@@ -12,13 +12,27 @@ type mockAdapter struct {
 	connectCalled bool
 	connectAddr   bluetooth.Address
 	connectErr    error
-	device        *bluetooth.Device
+	device        *mockDevice
 }
 
 func (m *mockAdapter) Connect(addr bluetooth.Address, _ bluetooth.ConnectionParams) (*bluetooth.Device, error) {
 	m.connectCalled = true
 	m.connectAddr = addr
-	return m.device, m.connectErr
+	if m.device == nil {
+		return nil, m.connectErr
+	}
+	return &m.device.Device, m.connectErr
+}
+
+type mockDevice struct {
+	bluetooth.Device
+	disconnectCalled bool
+	disconnectErr    error
+}
+
+func (m *mockDevice) Disconnect() error {
+	m.disconnectCalled = true
+	return m.disconnectErr
 }
 
 func TestConnectDevice_Success(t *testing.T) {
@@ -26,19 +40,18 @@ func TestConnectDevice_Success(t *testing.T) {
 	originalConnector := connector
 	t.Cleanup(func() { connector = originalConnector })
 
-	mockDev := &bluetooth.Device{}
+	mockDev := &mockDevice{}
 	mock := &mockAdapter{device: mockDev}
 	connector = mock
 
 	// Test
-	result := connectDevice("12345678-1234-1234-1234-1234567890AB")
-
+	_, err := connectDevice("12345678-1234-1234-1234-1234567890AB")
 	// Verify
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
 	if !mock.connectCalled {
 		t.Error("Connect not called")
-	}
-	if result != mockDev {
-		t.Error("Wrong device returned")
 	}
 }
 
@@ -46,10 +59,10 @@ func TestConnectDevice_ParsesAddress(t *testing.T) {
 	originalConnector := connector
 	t.Cleanup(func() { connector = originalConnector })
 
-	mock := &mockAdapter{device: &bluetooth.Device{}}
+	mock := &mockAdapter{device: &mockDevice{}}
 	connector = mock
 
-	connectDevice("12345678-1234-1234-1234-1234567890AB")
+	_, _ = connectDevice("12345678-1234-1234-1234-1234567890AB")
 
 	expected := "f96ca48b-e191-d079-eac7-248a064a5d23"
 	if mock.connectAddr.String() != expected {
@@ -57,19 +70,20 @@ func TestConnectDevice_ParsesAddress(t *testing.T) {
 	}
 }
 
-func TestConnectDevice_PanicsOnError(t *testing.T) {
+func TestConnectDevice_ReturnsError(t *testing.T) {
 	originalConnector := connector
-	defer func() {
-		connector = originalConnector
-		if r := recover(); r == nil {
-			t.Error("Expected panic on connection error")
-		}
-	}()
+	t.Cleanup(func() { connector = originalConnector })
 
 	mock := &mockAdapter{connectErr: fmt.Errorf("connection failed")}
 	connector = mock
 
-	connectDevice("12345678-1234-1234-1234-1234567890AB")
+	_, err := connectDevice("12345678-1234-1234-1234-1234567890AB")
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "connect") {
+		t.Errorf("Expected 'connect' in error, got: %v", err)
+	}
 }
 
 func TestDecodeTreadmillData_ValidData(t *testing.T) {
@@ -132,5 +146,42 @@ func TestDecodeFitnessMachineStatus_UnknownOpCode(t *testing.T) {
 	}
 	if !strings.Contains(result, "0xff") {
 		t.Errorf("Expected op code in output, got: %s", result)
+	}
+}
+
+type mockService struct {
+	discoverErr error
+	chars       []bluetooth.DeviceCharacteristic
+}
+
+func (m *mockService) DiscoverCharacteristics(_ []bluetooth.UUID) ([]bluetooth.DeviceCharacteristic, error) {
+	return m.chars, m.discoverErr
+}
+
+func TestFindCharacteristic_DiscoverError(t *testing.T) {
+	service := &mockService{
+		discoverErr: fmt.Errorf("discovery failed"),
+	}
+
+	_, err := findCharacteristic(service, "00002acd-0000-1000-8000-00805f9b34fb")
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "discover characteristics") {
+		t.Errorf("Expected 'discover characteristics' in error, got: %v", err)
+	}
+}
+
+func TestFindCharacteristic_NotFound(t *testing.T) {
+	service := &mockService{
+		chars: []bluetooth.DeviceCharacteristic{},
+	}
+
+	_, err := findCharacteristic(service, "00002ada-0000-1000-8000-00805f9b34fb")
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("Expected 'not found' in error, got: %v", err)
 	}
 }
