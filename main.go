@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"time"
 
 	"tinygo.org/x/bluetooth"
@@ -39,6 +40,12 @@ var serviceNames = map[string]string{
 	"00001100-0000-1000-8000-00805f9b34fb": "Vendor Specific (1100)",
 }
 
+const (
+	ftmsServiceUUID   = "00001826-0000-1000-8000-00805f9b34fb"
+	treadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
+	ftmsStatusUUID    = "00002ada-0000-1000-8000-00805f9b34fb"
+)
+
 var characteristicNames = map[string]string{
 	// Device Information (180A)
 	"00002a23-0000-1000-8000-00805f9b34fb": "System ID",
@@ -69,13 +76,29 @@ func main() {
 	// Enable BLE stack
 	must("enable BLE stack", adapter.Enable())
 
-	// Check if address provided for inspection
-	if len(os.Args) > 1 {
-		inspectDevice(os.Args[1])
+	if len(os.Args) < 2 {
+		scanDevices()
 		return
 	}
 
-	scanDevices()
+	cmd := os.Args[1]
+	switch cmd {
+	case "inspect":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: tread inspect <ADDRESS>")
+			os.Exit(1)
+		}
+		inspectDevice(os.Args[2])
+	case "monitor":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: tread monitor <ADDRESS>")
+			os.Exit(1)
+		}
+		monitorDevice(os.Args[2])
+	default:
+		// Backward compat: bare address calls inspect
+		inspectDevice(cmd)
+	}
 }
 
 func scanDevices() {
@@ -121,6 +144,108 @@ func connectDevice(addrStr string) *bluetooth.Device {
 	must("connect", err)
 
 	return device
+}
+
+func findCharacteristic(service bluetooth.DeviceService, uuid string) *bluetooth.DeviceCharacteristic {
+	chars, err := service.DiscoverCharacteristics(nil)
+	must("discover characteristics", err)
+
+	for _, char := range chars {
+		if char.UUID().String() == uuid {
+			return &char
+		}
+	}
+	return nil
+}
+
+func monitorDevice(addrStr string) {
+	fmt.Printf("Connecting to %s...\n\n", addrStr)
+
+	device := connectDevice(addrStr)
+	fmt.Printf("Connected\n\n")
+
+	// Discover FTMS service
+	services, err := device.DiscoverServices([]bluetooth.UUID{
+		bluetooth.NewUUID([16]byte{
+			0x00, 0x00, 0x18, 0x26, 0x00, 0x00, 0x10, 0x00,
+			0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
+		}),
+	})
+	must("discover FTMS service", err)
+
+	if len(services) == 0 {
+		fmt.Println("ERROR: FTMS service not found!")
+		os.Exit(1)
+	}
+
+	ftmsService := services[0]
+
+	// Track notification counts
+	notificationCounts := make(map[string]int)
+
+	// Characteristics to monitor
+	charsToMonitor := []struct {
+		uuid string
+		name string
+	}{
+		{treadmillDataUUID, "TREADMILL_DATA"},
+		{ftmsStatusUUID, "STATUS"},
+	}
+
+	monitored := 0
+
+	for _, charInfo := range charsToMonitor {
+		char := findCharacteristic(ftmsService, charInfo.uuid)
+
+		if char == nil {
+			fmt.Printf("✗ %s not found\n", charInfo.uuid)
+			continue
+		}
+
+		err = char.EnableNotifications(func(buf []byte) {
+			timestamp := time.Now().Format("15:04:05.000")
+
+			// Track count
+			notificationCounts[charInfo.name]++
+
+			// Decode based on characteristic
+			var decoded string
+			if charInfo.name == "TREADMILL_DATA" {
+				decoded = decodeTreadmillData(buf)
+			} else {
+				decoded = decodeFitnessMachineStatus(buf)
+			}
+
+			fmt.Printf("[%s] %s | %s\n", timestamp, charInfo.name, decoded)
+		})
+
+		if err != nil {
+			fmt.Printf("✗ Could not monitor %s: %v\n", charInfo.uuid, err)
+		} else {
+			fmt.Printf("✓ Monitoring %s\n", charInfo.uuid)
+			monitored++
+		}
+	}
+
+	if monitored == 0 {
+		fmt.Println("\nNo characteristics to monitor!")
+		os.Exit(1)
+	}
+
+	fmt.Println("\n=== MONITORING ACTIVE ===")
+	fmt.Println("Use treadmill controls/app to generate notifications")
+	fmt.Println("Press Ctrl+C to stop")
+
+	// Keep connection alive
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt)
+	<-sigChan
+
+	fmt.Println("\n\n=== MONITORING STOPPED ===")
+	fmt.Println("Notification counts:")
+	for name, count := range notificationCounts {
+		fmt.Printf("  %s: %d\n", name, count)
+	}
 }
 
 func inspectDevice(addrStr string) {
@@ -331,6 +456,51 @@ func decodeSupportedSpeedRange(data []byte) string {
 
 	return fmt.Sprintf("\n    Min:  %.2f km/h (%.1f mph)\n    Max:  %.2f km/h (%.1f mph)\n    Step: %.2f km/h (%.1f mph)",
 		minKmh, minMph, maxKmh, maxMph, stepKmh, stepMph)
+}
+
+func decodeTreadmillData(data []byte) string {
+	// Always show hex first (for debugging)
+	hex := fmt.Sprintf("% x", data)
+
+	// Try to decode if enough data
+	if len(data) < 15 {
+		return hex
+	}
+
+	// Speed: bytes 2-3 (0.01 km/h, little-endian)
+	speed := uint16(data[2]) | uint16(data[3])<<8
+	speedKmh := float64(speed) * 0.01
+	speedMph := speedKmh * 0.621371
+
+	// Elapsed time: bytes 13-14 (seconds, little-endian)
+	elapsed := uint16(data[13]) | uint16(data[14])<<8
+
+	return fmt.Sprintf("%s → Speed: %.2f mph (%.2f km/h), Time: %ds",
+		hex, speedMph, speedKmh, elapsed)
+}
+
+func decodeFitnessMachineStatus(data []byte) string {
+	// Always show hex first (for debugging)
+	hex := fmt.Sprintf("% x", data)
+
+	if len(data) < 1 {
+		return hex
+	}
+
+	opCode := data[0]
+	statusMap := map[byte]string{
+		0x01: "Reset",
+		0x02: "Stopped/Paused",
+		0x04: "Stop by User",
+		0x05: "Target Speed Changed",
+		0x06: "Target Incline Changed",
+		0x12: "Control Permission Lost",
+	}
+
+	if msg, ok := statusMap[opCode]; ok {
+		return fmt.Sprintf("%s → %s (0x%02x)", hex, msg, opCode)
+	}
+	return fmt.Sprintf("%s → Unknown (0x%02x)", hex, opCode)
 }
 
 func must(action string, err error) {

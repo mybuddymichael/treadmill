@@ -35,6 +35,29 @@ issues:
     - 41vm
     comments:
     - "Final deliverable: Go CLI tool that connects to treadmill and continuously varies speed randomly within 0.6-1.4 mph range every 30s. Should handle connection lifecycle, error recovery, and graceful shutdown."
+  0p05:
+    id: 0p05
+    title: Add panic recovery in notification callbacks
+    status: open
+    created_at: 2025-12-16T07:58:25.101833-08:00
+    updated_at: 2025-12-16T07:58:41.089395-08:00
+    depends_on:
+    - cv7g
+    comments:
+    - "Callbacks have no error handling. If decoder panics, unclear behavior. Fix: Add defer/recover inside callback with error logging."
+  24y6:
+    id: 24y6
+    title: Expand test coverage for critical paths
+    status: open
+    created_at: 2025-12-16T07:58:25.839523-08:00
+    updated_at: 2025-12-16T07:58:41.249762-08:00
+    depends_on:
+    - 5at5
+    - p5e8
+    - jhwx
+    - eq2y
+    comments:
+    - "Missing tests: race conditions, concurrent map access, buffer overflow, disconnect/cleanup, signal handling, edge cases (len==14,15,16). Fix: Add integration tests with mock BLE stack."
   3cy:
     id: 3cy
     title: Connect to BLE device by address
@@ -54,15 +77,34 @@ issues:
     title: Implement CLI mode routing
     status: open
     created_at: 2025-12-15T22:25:33.476319-08:00
-    updated_at: 2025-12-15T22:25:39.703894-08:00
+    updated_at: 2025-12-16T07:58:49.416741-08:00
     depends_on:
     - 3cy
     - p8uq
     - rpt
+    - cv7g
     blocks:
     - 0m4v
     comments:
     - "Add command-line interface for modes: scan (default), inspect <addr>, monitor <addr>, control <addr>, auto <addr>. Mirror Python version's CLI structure in Go."
+  55hh:
+    id: 55hh
+    title: Fix buffer overflow risk in inspectDevice
+    status: open
+    created_at: 2025-12-16T07:58:24.76057-08:00
+    updated_at: 2025-12-16T07:58:24.760571-08:00
+    comments:
+    - "Fixed 512-byte buffer with no validation that characteristic won't exceed limit. Risk: silent truncation or overflow depending on BLE stack behavior. Fix: Add bounds checking or use dynamic buffer allocation."
+  5at5:
+    id: 5at5
+    title: Fix race condition in notificationCounts map
+    status: open
+    created_at: 2025-12-16T07:58:24.102835-08:00
+    updated_at: 2025-12-16T07:58:40.670551-08:00
+    blocks:
+    - 24y6
+    comments:
+    - "Map access from notification callbacks without synchronization. Callbacks run in separate contexts, causing potential map corruption or panics. Fix: Use sync.Mutex or atomic counters (atomic.Int64)."
   5u3:
     id: 5u3
     title: Implement random speed variation loop
@@ -78,6 +120,16 @@ issues:
     - Create automation script that randomly varies speed within configured range at regular intervals (e.g., every 30s)
     - Create loop that randomly varies treadmill speed within safe range. Should use speed control functions to change speed at random intervals with random speed deltas.
     - Implement as 'auto' mode in Go CLI. Random variation of speed within configured range at intervals. Should use ticker for timing, handle signals for graceful shutdown.
+  63uj:
+    id: 63uj
+    title: Add BLE disconnection on exit
+    status: open
+    created_at: 2025-12-16T07:58:24.265158-08:00
+    updated_at: 2025-12-16T07:58:40.565941-08:00
+    depends_on:
+    - cv7g
+    comments:
+    - "monitorDevice() never calls device.Disconnect() on Ctrl+C. Risks: connection stays active draining battery, BLE stack resource leaks, device may reject new connections. Fix: Add defer or explicit disconnect in signal handler."
   68j:
     id: 68j
     title: Test speed control write operations
@@ -91,6 +143,14 @@ issues:
     - r
     comments:
     - "Confirm write protocol by testing speed commands on 0x2AD9 control point characteristic.\n\nTest plan:\n1. Add write function to main.py\n2. Write current speed value (no-op test) - safest first test\n3. Write small speed change (0.6→0.8 mph) to verify control\n4. Confirm treadmill responds to write commands\n\nExpected format: 05 [low_byte] [high_byte] (16-bit little-endian, mph × 160)\nTarget characteristic: 0x2AD9 (Fitness Machine Control Point)\n\nSafety: Test incrementally, small changes only in 0.6-1.4 mph range."
+  "9241":
+    id: "9241"
+    title: Refactor global mutable connector state
+    status: open
+    created_at: 2025-12-16T07:58:25.278819-08:00
+    updated_at: 2025-12-16T07:58:25.27882-08:00
+    comments:
+    - "Global mutable connector variable makes testing harder and risks races if code grows. Fix: Pass dependencies explicitly or use better isolation pattern."
   9k7:
     id: 9k7
     title: Fix keyboard library key mapping error
@@ -102,6 +162,49 @@ issues:
     - 68j
     comments:
     - "The keyboard.on_press_key() function fails with ValueError for 'q' key on macOS:\n\nError: (\"Key 'q' is not mapped to any known key.\", ValueError('Unrecognized character: q'))\n\nThis occurs when running the control command. Need to investigate alternative keyboard input methods:\n- pynput library\n- aioconsole for async stdin\n- raw terminal input with termios\n\nMust support arrow keys (↑/↓) and quit command on macOS."
+  cv7g:
+    id: cv7g
+    title: Replace panic with graceful error handling
+    status: open
+    created_at: 2025-12-16T07:58:24.596197-08:00
+    updated_at: 2025-12-16T07:58:49.416741-08:00
+    blocks:
+    - 63uj
+    - 0p05
+    - zfhj
+    - 41vm
+    comments:
+    - "must() panics on BLE errors, crashing app while treadmill may be running. Unsafe for physical device control. Fix: Return errors instead of panic, ensure graceful shutdown with device cleanup."
+  eq2y:
+    id: eq2y
+    title: Extract notification callback to named function
+    status: open
+    created_at: 2025-12-16T07:58:26.038273-08:00
+    updated_at: 2025-12-16T07:58:41.249762-08:00
+    blocks:
+    - 24y6
+    comments:
+    - "Large anonymous function (lines 205-220) reduces testability. Fix: Extract to named function for unit testing."
+  jhwx:
+    id: jhwx
+    title: Fix bounds check in decodeFitnessMachineFeatures
+    status: open
+    created_at: 2025-12-16T07:58:24.92751-08:00
+    updated_at: 2025-12-16T07:58:40.93294-08:00
+    blocks:
+    - 24y6
+    comments:
+    - "Checks 'len(data) < 8' but FTMS spec expects exactly 8 bytes. Edge case handling unclear. Fix: Use explicit check 'len(data) \\!= 8' for clarity."
+  p5e8:
+    id: p5e8
+    title: Fix off-by-one error in decoder bounds checks
+    status: open
+    created_at: 2025-12-16T07:58:24.429113-08:00
+    updated_at: 2025-12-16T07:58:40.789176-08:00
+    blocks:
+    - 24y6
+    comments:
+    - "decodeTreadmillData checks 'len(data) < 15' but accesses data[14], requiring len >= 15. Edge case: len==14 causes panic. Fix: Ensure bounds checks match actual array access requirements."
   p8uq:
     id: p8uq
     title: Keyboard control interface
@@ -115,6 +218,22 @@ issues:
     - 41vm
     comments:
     - Implement keyboard input handling for up/down arrow keys to adjust speed incrementally, q key to quit. Maintain current speed state, apply rate limiting (0.2s min interval), display current speed.
+  plbh:
+    id: plbh
+    title: Replace hardcoded buffer size with constant
+    status: open
+    created_at: 2025-12-16T07:58:25.645372-08:00
+    updated_at: 2025-12-16T07:58:25.645373-08:00
+    comments:
+    - "Magic number 512 in inspectDevice with no justification. May be insufficient or wasteful. Fix: Define constant with rationale or query characteristic max length."
+  qsgi:
+    id: qsgi
+    title: Document magic numbers in FTMS decoders
+    status: open
+    created_at: 2025-12-16T07:58:26.442936-08:00
+    updated_at: 2025-12-16T07:58:26.442937-08:00
+    comments:
+    - "Hardcoded offsets (2, 3, 13, 14) with no comments explaining FTMS spec layout. Fix: Define constants or add comments referencing FTMS spec sections."
   qwb:
     id: qwb
     title: Inspect device services and characteristics
@@ -130,9 +249,9 @@ issues:
   rpt:
     id: rpt
     title: Monitor FTMS notifications
-    status: open
+    status: closed
     created_at: 2025-12-15T22:06:21.384323-08:00
-    updated_at: 2025-12-15T22:25:39.703894-08:00
+    updated_at: 2025-12-16T07:58:49.318368-08:00
     depends_on:
     - 3cy
     blocks:
@@ -152,6 +271,14 @@ issues:
     - 5u3
     comments:
     - Identify writable characteristic for speed control by monitoring notifications during app usage and testing byte values on writable UUIDs
+  tgxu:
+    id: tgxu
+    title: Add timeout to BLE connection
+    status: open
+    created_at: 2025-12-16T07:58:25.465733-08:00
+    updated_at: 2025-12-16T07:58:25.465734-08:00
+    comments:
+    - "Connect() has no timeout. If device is off/out of range, hangs indefinitely. Poor UX. Fix: Add timeout with context or timer."
   yde:
     id: yde
     title: Scan for walking pad Bluetooth device
@@ -164,3 +291,13 @@ issues:
     - qwb
     comments:
     - Run BleakScanner to discover the walking pad's Bluetooth address and name
+  zfhj:
+    id: zfhj
+    title: Improve error context with wrapping
+    status: open
+    created_at: 2025-12-16T07:58:26.238568-08:00
+    updated_at: 2025-12-16T07:58:41.408299-08:00
+    depends_on:
+    - cv7g
+    comments:
+    - "must() loses stack trace and context. Fix: Use fmt.Errorf with %w for error wrapping to preserve context."
