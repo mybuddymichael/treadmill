@@ -302,3 +302,163 @@ func TestGetDecoderForUUID_UnknownUUID(t *testing.T) {
 		t.Errorf("Expected hex output, got: %s", result)
 	}
 }
+
+func TestIsTreadmillDataKeepAlive_TrueCase(t *testing.T) {
+	// Keep-alive pattern (14 bytes): 84 04 00 00 00 00 00 00 00 ff ff ff 00 00
+	// Flags, Speed=0, ..., Elapsed=0
+	data := []byte{0x84, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00}
+	if !isTreadmillDataKeepAlive(data) {
+		t.Errorf("Expected keep-alive detection, got false")
+	}
+}
+
+func TestIsTreadmillDataKeepAlive_RealData(t *testing.T) {
+	// Real speed data (14 bytes): speed=0xA0 0x00 (1.6 km/h), elapsed=0x2D 0x00 (45s)
+	data := []byte{0x00, 0x02, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x00}
+	if isTreadmillDataKeepAlive(data) {
+		t.Errorf("Expected false for real data, got true")
+	}
+}
+
+func TestIsTreadmillDataKeepAlive_ShortData(t *testing.T) {
+	data := []byte{0x84, 0x04, 0x00}
+	if isTreadmillDataKeepAlive(data) {
+		t.Errorf("Expected false for short data, got true")
+	}
+}
+
+func TestIsTreadmillDataKeepAlive_NonZeroSpeed(t *testing.T) {
+	// Same pattern but with non-zero speed
+	data := []byte{0x84, 0x04, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00}
+	if isTreadmillDataKeepAlive(data) {
+		t.Errorf("Expected false when speed is non-zero, got true")
+	}
+}
+
+func TestIsTreadmillDataKeepAlive_NonZeroElapsed(t *testing.T) {
+	// Same pattern but with non-zero elapsed time
+	data := []byte{0x84, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x2D, 0x00}
+	if isTreadmillDataKeepAlive(data) {
+		t.Errorf("Expected false when elapsed is non-zero, got true")
+	}
+}
+
+func TestIsTreadmillDataDuplicate_SameSpeedOnly(t *testing.T) {
+	// Packet 1: 84 04 60 00 ... 00 00 (speed=0x60, elapsed=0x00)
+	data1 := []byte{0x84, 0x04, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00}
+	// Packet 2: 84 04 60 00 ... 01 00 (same speed, elapsed incremented)
+	data2 := []byte{0x84, 0x04, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x01, 0x00}
+
+	// Should not be duplicate on first call (no last speed recorded)
+	isDup1 := isTreadmillDataDuplicate(data1, nil)
+	if isDup1 {
+		t.Errorf("First packet should not be considered duplicate")
+	}
+
+	// Store speed from first packet
+	lastSpeed := extractTreadmillDataSpeed(data1)
+
+	// Should be duplicate on second call with same speed
+	isDup2 := isTreadmillDataDuplicate(data2, &lastSpeed)
+	if !isDup2 {
+		t.Errorf("Expected duplicate for same speed, got false")
+	}
+}
+
+func TestIsTreadmillDataDuplicate_SpeedChanged(t *testing.T) {
+	// Packet 1: speed=0x60 (0.96 km/h)
+	data1 := []byte{0x84, 0x04, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00}
+	// Packet 2: speed=0xA0 (1.60 km/h) - different speed
+	data2 := []byte{0x84, 0x04, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x01, 0x00}
+
+	lastSpeed := extractTreadmillDataSpeed(data1)
+
+	// Should NOT be duplicate when speed changed
+	isDup := isTreadmillDataDuplicate(data2, &lastSpeed)
+	if isDup {
+		t.Errorf("Expected false when speed changed, got true")
+	}
+}
+
+func TestIsTreadmillDataDuplicate_ShortData(t *testing.T) {
+	data := []byte{0x84, 0x04}
+	lastSpeed := uint16(100)
+
+	isDup := isTreadmillDataDuplicate(data, &lastSpeed)
+	if isDup {
+		t.Errorf("Expected false for short data, got true")
+	}
+}
+
+func TestExtractTreadmillDataSpeed_ValidData(t *testing.T) {
+	// Speed: 0x60 00 = 0x0060 = 96 (0.96 km/h)
+	data := []byte{0x84, 0x04, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00}
+	speed := extractTreadmillDataSpeed(data)
+	expectedSpeed := uint16(0x60)
+	if speed != expectedSpeed {
+		t.Errorf("Expected speed %d, got %d", expectedSpeed, speed)
+	}
+}
+
+func TestExtractTreadmillDataSpeed_LittleEndian(t *testing.T) {
+	// Speed: 0xA0 00 = 0x00A0 = 160 (1.60 km/h) - little-endian
+	data := []byte{0x84, 0x04, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x01, 0x00}
+	speed := extractTreadmillDataSpeed(data)
+	expectedSpeed := uint16(160)
+	if speed != expectedSpeed {
+		t.Errorf("Expected speed %d, got %d", expectedSpeed, speed)
+	}
+}
+
+func TestExtractTreadmillDataSpeed_ShortData(t *testing.T) {
+	data := []byte{0x84, 0x04}
+	speed := extractTreadmillDataSpeed(data)
+	if speed != 0 {
+		t.Errorf("Expected 0 for short data, got %d", speed)
+	}
+}
+
+func TestIsVendorDebugLog_ValidDebugMessage(t *testing.T) {
+	// [504064319] (E) tsvp: recv fh error\r\n
+	data := []byte{0x5b, 0x35, 0x30, 0x34, 0x30, 0x36, 0x34, 0x33, 0x31, 0x39, 0x5d, 0x20, 0x28, 0x45, 0x29, 0x20, 0x74, 0x73, 0x76, 0x70, 0x3a, 0x20, 0x72, 0x65, 0x63, 0x76, 0x20, 0x66, 0x68, 0x20, 0x65, 0x72, 0x72, 0x6f, 0x72, 0x0d, 0x0a}
+	if !isVendorDebugLog(data) {
+		t.Errorf("Expected true for valid debug message, got false")
+	}
+}
+
+func TestIsVendorDebugLog_ValidInfoMessage(t *testing.T) {
+	// [504072048] (D) api: sport event: 55\r\n
+	data := []byte{0x5b, 0x35, 0x30, 0x34, 0x30, 0x37, 0x32, 0x30, 0x34, 0x38, 0x5d, 0x20, 0x28, 0x44, 0x29, 0x20, 0x61, 0x70, 0x69, 0x3a, 0x20, 0x73, 0x70, 0x6f, 0x72, 0x74, 0x20, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x3a, 0x20, 0x35, 0x35, 0x0d, 0x0a}
+	if !isVendorDebugLog(data) {
+		t.Errorf("Expected true for valid info message, got false")
+	}
+}
+
+func TestIsVendorDebugLog_NoStartBracket(t *testing.T) {
+	// Missing [ at start
+	data := []byte{0x58, 0x35, 0x30, 0x34, 0x30, 0x36, 0x34, 0x33, 0x31, 0x39, 0x5d, 0x0d, 0x0a}
+	if isVendorDebugLog(data) {
+		t.Errorf("Expected false when missing start bracket, got true")
+	}
+}
+
+func TestIsVendorDebugLog_NoEndCRLF(t *testing.T) {
+	// Missing \r\n at end
+	data := []byte{0x5b, 0x35, 0x30, 0x34, 0x30, 0x36, 0x34, 0x33, 0x31, 0x39, 0x5d, 0x20, 0x45, 0x72, 0x72, 0x6f, 0x72, 0x00, 0x00}
+	if isVendorDebugLog(data) {
+		t.Errorf("Expected false when missing CRLF, got true")
+	}
+}
+
+func TestIsVendorDebugLog_ShortData(t *testing.T) {
+	data := []byte{0x5b, 0x0d}
+	if isVendorDebugLog(data) {
+		t.Errorf("Expected false for short data, got true")
+	}
+}
+
+func TestIsVendorDebugLog_EmptyData(t *testing.T) {
+	if isVendorDebugLog([]byte{}) {
+		t.Errorf("Expected false for empty data, got true")
+	}
+}

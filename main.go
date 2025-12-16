@@ -316,6 +316,9 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 	}
 
 	// Enable notifications on discovered characteristics
+	// Track last speed for duplicate detection
+	var lastTreadmillDataSpeed *uint16
+
 	for _, charInfo := range charsToMonitor {
 		// Capture for closure
 		captured := charInfo
@@ -326,6 +329,26 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic: %v\n", r)
 				}
 			}()
+
+			// Filter out vendor debug log messages from Vendor Char (1101)
+			if captured.UUID == "00001101-0000-1000-8000-00805f9b34fb" && isVendorDebugLog(buf) {
+				return
+			}
+
+			// Filter out keep-alive packets from Treadmill Data
+			if captured.UUID == treadmillDataUUID && isTreadmillDataKeepAlive(buf) {
+				return
+			}
+
+			// Filter out duplicate treadmill data packets (same speed, only elapsed time changes)
+			if captured.UUID == treadmillDataUUID {
+				if isTreadmillDataDuplicate(buf, lastTreadmillDataSpeed) {
+					return
+				}
+				// Update last speed for next comparison
+				speed := extractTreadmillDataSpeed(buf)
+				lastTreadmillDataSpeed = &speed
+			}
 
 			timestamp := time.Now().Format("15:04:05.000")
 
@@ -582,6 +605,58 @@ func decodeSupportedSpeedRange(data []byte) string {
 
 	return fmt.Sprintf("\n    Min:  %.2f km/h (%.1f mph)\n    Max:  %.2f km/h (%.1f mph)\n    Step: %.2f km/h (%.1f mph)",
 		minKmh, minMph, maxKmh, maxMph, stepKmh, stepMph)
+}
+
+// isTreadmillDataKeepAlive detects keep-alive/heartbeat packets with no actual movement data
+func isTreadmillDataKeepAlive(data []byte) bool {
+	// Must be full treadmill data packet (at least 14 bytes)
+	if len(data) < 14 {
+		return false
+	}
+
+	// Speed: bytes 2-3 must be zero
+	speed := uint16(data[2]) | uint16(data[3])<<8
+	if speed != 0 {
+		return false
+	}
+
+	// Elapsed time: bytes 12-13 must be zero (or just check that there's no activity)
+	elapsed := uint16(data[12]) | uint16(data[13])<<8
+	return elapsed == 0
+}
+
+// isVendorDebugLog detects vendor debug messages formatted as [timestamp] (level) message\r\n
+func isVendorDebugLog(data []byte) bool {
+	// Must start with [ (0x5b) and end with \r\n (0x0d 0x0a)
+	if len(data) < 3 {
+		return false
+	}
+	return data[0] == 0x5b && data[len(data)-2] == 0x0d && data[len(data)-1] == 0x0a
+}
+
+// extractTreadmillDataSpeed extracts the speed value from treadmill data packet (bytes 2-3)
+func extractTreadmillDataSpeed(data []byte) uint16 {
+	if len(data) < 4 {
+		return 0
+	}
+	return uint16(data[2]) | uint16(data[3])<<8
+}
+
+// isTreadmillDataDuplicate detects if this packet is a duplicate of the last one
+// (same speed, only elapsed time changes). Returns false if no last speed recorded.
+func isTreadmillDataDuplicate(data []byte, lastSpeed *uint16) bool {
+	// Not a duplicate if we haven't seen a previous packet
+	if lastSpeed == nil {
+		return false
+	}
+
+	// Can't compare if packet is too short
+	if len(data) < 4 {
+		return false
+	}
+
+	currentSpeed := extractTreadmillDataSpeed(data)
+	return currentSpeed == *lastSpeed
 }
 
 func decodeTreadmillData(data []byte) string {
