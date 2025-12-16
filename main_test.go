@@ -137,6 +137,38 @@ func TestDecodeFitnessMachineStatus_KnownOpCode(t *testing.T) {
 	}
 }
 
+func TestDecodeFitnessMachineStatus_TargetSpeedChanged_WithSpeed(t *testing.T) {
+	// Speed: 0xA0 (160) = 1.60 km/h = ~0.99 mph
+	data := []byte{0x05, 0xA0, 0x00}
+	result := decodeFitnessMachineStatus(data)
+
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Expected 'Target Speed Changed', got: %s", result)
+	}
+	if !strings.Contains(result, "1.60 km/h") {
+		t.Errorf("Expected '1.60 km/h' in output, got: %s", result)
+	}
+	if !strings.Contains(result, "mph") {
+		t.Errorf("Expected mph in output, got: %s", result)
+	}
+	if !strings.Contains(result, "05 a0 00") {
+		t.Errorf("Expected hex in output, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_TargetSpeedChanged_ShortData(t *testing.T) {
+	data := []byte{0x05}
+	result := decodeFitnessMachineStatus(data)
+
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Expected 'Target Speed Changed', got: %s", result)
+	}
+	// Should still show hex when no speed data
+	if !strings.Contains(result, "05") {
+		t.Errorf("Expected hex in output, got: %s", result)
+	}
+}
+
 func TestDecodeFitnessMachineStatus_UnknownOpCode(t *testing.T) {
 	data := []byte{0xFF}
 	result := decodeFitnessMachineStatus(data)

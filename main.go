@@ -234,6 +234,9 @@ func monitorDevice(addrStr string) error {
 			continue
 		}
 
+		// Capture loop variable to avoid closure issues
+		charName := charInfo.name
+
 		err = char.EnableNotifications(func(buf []byte) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -245,13 +248,13 @@ func monitorDevice(addrStr string) error {
 
 			// Decode based on characteristic
 			var decoded string
-			if charInfo.name == "TREADMILL_DATA" {
+			if charName == "TREADMILL_DATA" {
 				decoded = decodeTreadmillData(buf)
 			} else {
 				decoded = decodeFitnessMachineStatus(buf)
 			}
 
-			fmt.Printf("[%s] %s | %s\n", timestamp, charInfo.name, decoded)
+			fmt.Printf("[%s] %s | %s\n", timestamp, charName, decoded)
 		})
 
 		if err != nil {
@@ -541,8 +544,18 @@ func decodeFitnessMachineStatus(data []byte) string {
 		0x12: "Control Permission Lost",
 	}
 
-	if msg, ok := statusMap[opCode]; ok {
-		return fmt.Sprintf("%s → %s (0x%02x)", hex, msg, opCode)
+	msg, ok := statusMap[opCode]
+	if !ok {
+		return fmt.Sprintf("%s → Unknown (0x%02x)", hex, opCode)
 	}
-	return fmt.Sprintf("%s → Unknown (0x%02x)", hex, opCode)
+
+	// Decode speed for Target Speed Changed (0x05)
+	if opCode == 0x05 && len(data) >= 3 {
+		speed := uint16(data[1]) | uint16(data[2])<<8
+		speedKmh := float64(speed) * 0.01
+		speedMph := speedKmh * 0.621371
+		return fmt.Sprintf("%s → %s: %.2f mph (%.2f km/h) (0x%02x)", hex, msg, speedMph, speedKmh, opCode)
+	}
+
+	return fmt.Sprintf("%s → %s (0x%02x)", hex, msg, opCode)
 }
