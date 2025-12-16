@@ -2,7 +2,10 @@ module treadmill-automation
 
 go 1.21
 
-require tinygo.org/x/bluetooth v0.9.0
+require (
+	github.com/eiannone/keyboard v0.0.0-20220611211555-0d226195f203
+	tinygo.org/x/bluetooth v0.9.0
+)
 
 require (
 	github.com/go-ole/go-ole v1.2.6 // indirect

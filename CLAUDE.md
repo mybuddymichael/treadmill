@@ -7,4 +7,5 @@
 - Use `mint` for all task tracking and issue management. Run `mint -h` to see all available commands.
 - Never read `mint-issues.yaml`. Use `mint` instead.
 - Use `jj`, not `git`, for all git commands.
+- Don't commit without being asked.
 - Always refer to me as Mr. Tigglesworth, and address me as such with every message.

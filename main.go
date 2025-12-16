@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/eiannone/keyboard"
 	"tinygo.org/x/bluetooth"
 )
 
@@ -49,6 +50,7 @@ const (
 	minSpeedMph          = 0.6
 	maxSpeedMph          = 1.4
 	ftmsSetTargetSpeedOp = 0x02
+	ftmsSetPauseResumeOp = 0x00
 )
 
 var characteristicNames = map[string]string{
@@ -132,6 +134,9 @@ func handleKeyboardEvent(key string, currentSpeed float64) (float64, bool, error
 	case "ArrowDown":
 		newSpeed := currentSpeed - 0.1
 		return validateSpeed(newSpeed), false, nil
+	case "Return":
+		// Enter key: pause/resume (speed unchanged, signal via return value)
+		return currentSpeed, false, nil
 	case "q":
 		return currentSpeed, true, nil
 	default:
@@ -139,14 +144,13 @@ func handleKeyboardEvent(key string, currentSpeed float64) (float64, bool, error
 	}
 }
 
-// writeSpeed writes a speed command to the FTMS control characteristic (used by controlDevice in qzy2)
-//
-//nolint:unused
-func writeSpeed(device *bluetooth.Device, mph float64) error {
+// findAndWriteSpeed finds the FTMS control characteristic and writes command bytes to it.
+// Used by controlDevice for both speed and pause/resume commands.
+func findAndWriteSpeed(device *bluetooth.Device, commandBytes []byte) (int, error) {
 	// Get FTMS service
 	services, err := device.DiscoverServices(nil)
 	if err != nil {
-		return fmt.Errorf("discover services: %w", err)
+		return 0, fmt.Errorf("discover services: %w", err)
 	}
 
 	var ftmsService bluetooth.DeviceService
@@ -157,23 +161,31 @@ func writeSpeed(device *bluetooth.Device, mph float64) error {
 		}
 	}
 	if ftmsService.UUID().String() != ftmsServiceUUID {
-		return fmt.Errorf("FTMS service not found")
+		return 0, fmt.Errorf("FTMS service not found")
 	}
 
 	// Find control characteristic
 	controlChar, err := findCharacteristic(bluetoothDeviceService{ftmsService}, ftmsControlUUID)
 	if err != nil {
-		return fmt.Errorf("find control characteristic: %w", err)
+		return 0, fmt.Errorf("find control characteristic: %w", err)
 	}
 
-	// Convert speed and write
-	speedBytes := mphToBytes(mph)
-	_, err = controlChar.WriteWithoutResponse(speedBytes)
+	// Write command bytes
+	n, err := controlChar.WriteWithoutResponse(commandBytes)
 	if err != nil {
-		return fmt.Errorf("write speed: %w", err)
+		return 0, fmt.Errorf("write command: %w", err)
 	}
 
-	return nil
+	return n, nil
+}
+
+// writeSpeed writes a speed command to the FTMS control characteristic (used by controlDevice in qzy2)
+//
+//nolint:unused
+func writeSpeed(device *bluetooth.Device, mph float64) error {
+	speedBytes := mphToBytes(mph)
+	_, err := findAndWriteSpeed(device, speedBytes)
+	return err
 }
 
 func main() {
@@ -425,9 +437,6 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 	}
 
 	// Enable notifications on discovered characteristics
-	// Track last speed for duplicate detection
-	var lastTreadmillDataSpeed *uint16
-
 	for _, charInfo := range charsToMonitor {
 		// Capture for closure
 		captured := charInfo
@@ -438,26 +447,6 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic in %s: %v\n", captured.UUID, r)
 				}
 			}()
-
-			// Filter out vendor debug log messages from Vendor Char (1101)
-			if captured.UUID == "00001101-0000-1000-8000-00805f9b34fb" && isVendorDebugLog(buf) {
-				return
-			}
-
-			// Filter out keep-alive packets from Treadmill Data
-			if captured.UUID == treadmillDataUUID && isTreadmillDataKeepAlive(buf) {
-				return
-			}
-
-			// Filter out duplicate treadmill data packets (same speed, only elapsed time changes)
-			if captured.UUID == treadmillDataUUID {
-				if isTreadmillDataDuplicate(buf, lastTreadmillDataSpeed) {
-					return
-				}
-				// Update last speed for next comparison
-				speed := extractTreadmillDataSpeed(buf)
-				lastTreadmillDataSpeed = &speed
-			}
 
 			timestamp := time.Now().Format("15:04:05.000")
 
@@ -515,19 +504,105 @@ func controlDevice(addrStr string) error {
 	}()
 
 	fmt.Println("Connected: true")
-	fmt.Println("\nWARNING: Control subcommand skeleton - full keyboard control not yet implemented")
-	fmt.Println("Supported keys will include: ↑ (faster), ↓ (slower), ENTER (pause/resume), q (quit)")
-	fmt.Println("\nNext steps:")
-	fmt.Println("  - qzy2: Implement arrow key speed control")
-	fmt.Println("  - ndep: Implement enter key pause/resume")
-	fmt.Println("  - jvnx: Add unit tests for control operations")
-	fmt.Println("\nPress Ctrl+C to exit")
 
-	// Keep connection alive temporarily
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt)
-	<-sigChan
-	fmt.Println("\nShutting down...")
+	// Request FTMS control
+	fmt.Println("\nRequesting FTMS control...")
+	controlCmd := []byte{ftmsSetPauseResumeOp}
+	_, err = findAndWriteSpeed(device, controlCmd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Could not request control: %v\n", err)
+	} else {
+		fmt.Println("✓ Control requested (bytes: 00)")
+	}
+
+	// Initialize keyboard listener
+	if err := keyboard.Open(); err != nil {
+		return fmt.Errorf("initialize keyboard: %w", err)
+	}
+	defer func() {
+		if err := keyboard.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "Close keyboard error: %v\n", err)
+		}
+	}()
+
+	fmt.Println("\nControls: ↑ (faster), ↓ (slower), ENTER (pause/resume), q (quit)")
+	fmt.Println("Default speed: 1.0 mph")
+
+	// Initialize speed controller with default speed
+	sc := &speedController{
+		currentSpeed:  1.0,
+		lastWriteTime: time.Now().Add(-rateLimitInterval), // Allow first write immediately
+	}
+
+	// Event loop: read keyboard input and handle commands
+	for {
+		// Read single character with timeout
+		char, key, err := keyboard.GetKey()
+		if err != nil {
+			return fmt.Errorf("keyboard input: %w", err)
+		}
+
+		// Convert key to string for handleKeyboardEvent
+		var keyStr string
+		switch key {
+		case keyboard.KeyArrowUp:
+			keyStr = "ArrowUp"
+		case keyboard.KeyArrowDown:
+			keyStr = "ArrowDown"
+		case keyboard.KeyEnter:
+			keyStr = "Return"
+		case keyboard.KeyCtrlC:
+			keyStr = "q" // Treat Ctrl+C as quit
+		default:
+			if char != 0 {
+				keyStr = string(char)
+			} else {
+				continue
+			}
+		}
+
+		// Handle keyboard event
+		newSpeed, shouldQuit, err := handleKeyboardEvent(keyStr, sc.currentSpeed)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			continue
+		}
+
+		if shouldQuit {
+			fmt.Println("\nShutting down...")
+			break
+		}
+
+		// Handle speed change (arrow keys)
+		if newSpeed != sc.currentSpeed {
+			newSpeed, err := sc.handleChange(newSpeed - sc.currentSpeed)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%v\n", err)
+				continue
+			}
+
+			// Write speed to device
+			speedBytes := mphToBytes(newSpeed)
+			_, err = findAndWriteSpeed(device, speedBytes)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Write error: %v\n", err)
+				continue
+			}
+
+			fmt.Printf("Speed: %.1f mph (bytes: % x)\n", newSpeed, speedBytes)
+		}
+
+		// Handle pause/resume (Enter key)
+		if keyStr == "Return" {
+			pauseBytes := []byte{ftmsSetPauseResumeOp}
+			_, err := findAndWriteSpeed(device, pauseBytes)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Write error: %v\n", err)
+				continue
+			}
+			fmt.Printf("Pause/Resume sent (bytes: % x)\n", pauseBytes)
+		}
+	}
 
 	return nil
 }
@@ -753,58 +828,6 @@ func decodeSupportedSpeedRange(data []byte) string {
 
 	return fmt.Sprintf("\n    Min:  %.2f km/h (%.1f mph)\n    Max:  %.2f km/h (%.1f mph)\n    Step: %.2f km/h (%.1f mph)",
 		minKmh, minMph, maxKmh, maxMph, stepKmh, stepMph)
-}
-
-// isTreadmillDataKeepAlive detects keep-alive/heartbeat packets with no actual movement data
-func isTreadmillDataKeepAlive(data []byte) bool {
-	// Must be full treadmill data packet (at least 14 bytes)
-	if len(data) < 14 {
-		return false
-	}
-
-	// Speed: bytes 2-3 must be zero
-	speed := uint16(data[2]) | uint16(data[3])<<8
-	if speed != 0 {
-		return false
-	}
-
-	// Elapsed time: bytes 12-13 must be zero (or just check that there's no activity)
-	elapsed := uint16(data[12]) | uint16(data[13])<<8
-	return elapsed == 0
-}
-
-// isVendorDebugLog detects vendor debug messages formatted as [timestamp] (level) message\r\n
-func isVendorDebugLog(data []byte) bool {
-	// Must start with [ (0x5b) and end with \r\n (0x0d 0x0a)
-	if len(data) < 3 {
-		return false
-	}
-	return data[0] == 0x5b && data[len(data)-2] == 0x0d && data[len(data)-1] == 0x0a
-}
-
-// extractTreadmillDataSpeed extracts the speed value from treadmill data packet (bytes 2-3)
-func extractTreadmillDataSpeed(data []byte) uint16 {
-	if len(data) < 4 {
-		return 0
-	}
-	return uint16(data[2]) | uint16(data[3])<<8
-}
-
-// isTreadmillDataDuplicate detects if this packet is a duplicate of the last one
-// (same speed, only elapsed time changes). Returns false if no last speed recorded.
-func isTreadmillDataDuplicate(data []byte, lastSpeed *uint16) bool {
-	// Not a duplicate if we haven't seen a previous packet
-	if lastSpeed == nil {
-		return false
-	}
-
-	// Can't compare if packet is too short
-	if len(data) < 4 {
-		return false
-	}
-
-	currentSpeed := extractTreadmillDataSpeed(data)
-	return currentSpeed == *lastSpeed
 }
 
 func decodeTreadmillData(data []byte) string {
