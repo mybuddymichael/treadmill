@@ -22,6 +22,9 @@ uv run python main.py monitor 12345678-1234-1234-1234-1234567890AB
 
 # Interactive keyboard control (↑/↓ arrows, q to quit)
 uv run python main.py control 12345678-1234-1234-1234-1234567890AB
+
+# Test characteristic writes (for debugging)
+uv run python main.py test 12345678-1234-1234-1234-1234567890AB 00002ad9-0000-1000-8000-00805f9b34fb '02 a0 00'
 ```
 
 
@@ -68,24 +71,27 @@ asyncio.run(scan())
 - `0x2ADA` - Fitness Machine Status (notify)
 - `0x2AD9` - Fitness Machine Control Point (write)
 
-**Speed Protocol Discovered:**
+**Control Protocol (Standard FTMS):**
 
-STATUS format: `05 [low_byte] [high_byte]`
-- 16-bit little-endian speed value
-- Formula: `speed_value = mph × 160`
+1. Request Control: `00`
+2. Set Speed: `02 [low_byte] [high_byte]`
+   - Opcode `0x02` = Set Target Speed
+   - Speed in 0.01 km/h units (little-endian)
+   - Formula: `value = int(mph × 1.60934 × 100)`
 
 **Tested Speeds:**
 ```
-0.6 mph: 05 60 00  (0x0060 = 96)
-0.8 mph: 05 80 00  (0x0080 = 128)
-1.0 mph: 05 a0 00  (0x00a0 = 160)
-1.2 mph: 05 c1 00  (0x00c1 = 193)
-1.4 mph: 05 e1 00  (0x00e1 = 225)
-1.6 mph: 05 01 01  (0x0101 = 257)
-1.8 mph: 05 21 01  (0x0121 = 289)
+0.6 mph: 02 60 00  (0x0060 = 96 = 0.96 km/h)
+0.8 mph: 02 81 00  (0x0081 = 129 = 1.29 km/h)
+1.0 mph: 02 a0 00  (0x00A0 = 160 = 1.60 km/h)
+1.2 mph: 02 c1 00  (0x00C1 = 193 = 1.93 km/h)
+1.4 mph: 02 e1 00  (0x00E1 = 225 = 2.25 km/h)
 ```
 
-**Working Range:** 0.6-1.4 mph (96-225 / 0x60-0xe1)
+**STATUS Notifications:**
+Device reports current speed as `05 [low] [high]` (observe-only, not for writing)
+
+**Working Range:** 0.6-1.4 mph
 
 
 ### 4. Automate Random Speed Changes
@@ -94,17 +100,23 @@ STATUS format: `05 [low_byte] [high_byte]`
 import random
 import asyncio
 
-async def random_speed_loop(client, uuid, min_speed, max_speed):
+async def random_speed_loop(client, uuid, min_mph, max_mph):
+    # Request control first
+    await client.write_gatt_char(uuid, bytes([0x00]))
+
     while True:
-        speed = random.randint(min_speed, max_speed)
-        await client.write_gatt_char(uuid, bytes([speed]))
+        mph = random.uniform(min_mph, max_mph)
+        kmh = mph * 1.60934
+        value = int(kmh * 100)
+        speed_cmd = bytes([0x02, value & 0xFF, value >> 8])
+        await client.write_gatt_char(uuid, speed_cmd)
         await asyncio.sleep(30)  # Change every 30s
 ```
 
 
 ## Next Steps
 
-1. Run scanner to find walking pad's Bluetooth address
-2. Inspect characteristics to find speed control UUID
-3. Test writing values to control speed
+1. ~~Run scanner to find walking pad's Bluetooth address~~ ✅
+2. ~~Inspect characteristics to find speed control UUID~~ ✅
+3. ~~Test writing values to control speed~~ ✅
 4. Implement random speed variation loop

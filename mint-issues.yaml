@@ -24,9 +24,9 @@ issues:
   68j:
     id: 68j
     title: Test speed control write operations
-    status: open
+    status: closed
     created_at: 2025-12-15T14:10:02.027276-08:00
-    updated_at: 2025-12-15T14:31:35.545729-08:00
+    updated_at: 2025-12-15T16:29:31.218336-08:00
     depends_on:
     - 9k7
     - 9k7
@@ -37,9 +37,9 @@ issues:
   9k7:
     id: 9k7
     title: Fix keyboard library key mapping error
-    status: open
+    status: closed
     created_at: 2025-12-15T14:31:00.192951-08:00
-    updated_at: 2025-12-15T14:31:35.545729-08:00
+    updated_at: 2025-12-15T16:08:08.027748-08:00
     blocks:
     - 68j
     - 68j
@@ -60,9 +60,9 @@ issues:
   ryv:
     id: ryv
     title: Reverse engineer speed control characteristic
-    status: open
+    status: closed
     created_at: 2025-12-15T13:07:02.275076-08:00
-    updated_at: 2025-12-15T14:10:02.027277-08:00
+    updated_at: 2025-12-15T16:29:22.834995-08:00
     depends_on:
     - qwb
     - 68j

@@ -5,7 +5,7 @@ from datetime import datetime
 from bleak import BleakScanner, BleakClient
 from bleak.backends._manufacturers import MANUFACTURERS
 from bleak.uuids import normalize_uuid_16
-import keyboard
+from pynput.keyboard import Key, Listener
 
 # Bluetooth SIG standard service UUIDs (16-bit)
 FTMS_UUID = normalize_uuid_16(0x1826)  # Fitness Machine Service
@@ -19,11 +19,17 @@ TREADMILL_CONTROL_UUID = normalize_uuid_16(0x2AD9)  # Fitness Machine Control Po
 
 
 def mph_to_bytes(mph: float) -> bytes:
-    """Convert mph to 3-byte FTMS protocol format."""
-    value = int(mph * 160)
+    """Convert mph to FTMS Set Target Speed command.
+
+    FTMS Protocol:
+    - Opcode 0x02 = Set Target Speed
+    - Speed in 0.01 km/h units (little-endian)
+    """
+    kmh = mph * 1.60934  # Convert mph to km/h
+    value = int(kmh * 100)  # Convert to 0.01 km/h units
     low = value & 0xFF
     high = (value >> 8) & 0xFF
-    return bytes([0x05, low, high])
+    return bytes([0x02, low, high])
 
 
 def validate_speed(mph: float) -> float:
@@ -127,6 +133,8 @@ async def inspect_device(address):
                     if char.description != "Unknown":
                         print(f"    Description: {char.description}")
                     print(f"    Properties: {props}")
+                    if "write" in char.properties or "write-without-response" in char.properties:
+                        print(f"    ⚠️  WRITABLE - can test this!")
 
                 print()
 
@@ -222,6 +230,64 @@ async def monitor_device(address):
         print(f"Error: {e}")
 
 
+async def test_device(address, char_uuid, test_bytes_hex):
+    """Test writing to a specific characteristic."""
+    print(f"Connecting to {address}...\n")
+
+    # Parse hex bytes
+    try:
+        test_bytes = bytes.fromhex(test_bytes_hex.replace(" ", ""))
+        hex_str = " ".join(f"{b:02x}" for b in test_bytes)
+        print(f"Will write: {hex_str} to {char_uuid}\n")
+    except ValueError as e:
+        print(f"Error parsing hex bytes: {e}")
+        return
+
+    def notification_handler(sender, data):
+        """Handle notifications with formatted output."""
+        timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        hex_bytes = " ".join(f"{b:02x}" for b in data)
+        char_uuid_lower = sender.uuid.lower()
+        print(f"[{timestamp}] ← {sender.uuid}: {hex_bytes}")
+
+    try:
+        async with BleakClient(address) as client:
+            print(f"Connected: {client.is_connected}\n")
+
+            # Start all available notifications
+            print("Starting notifications on all characteristics...\n")
+            for service in client.services:
+                for char in service.characteristics:
+                    if "notify" in char.properties:
+                        try:
+                            await client.start_notify(char, notification_handler)
+                            print(f"✓ Monitoring {char.uuid}")
+                        except Exception as e:
+                            print(f"✗ Could not monitor {char.uuid}: {e}")
+
+            print(f"\n--- Baseline (waiting 2s) ---\n")
+            await asyncio.sleep(2)
+
+            # Attempt write
+            print(f"\n--- Writing {hex_str} to {char_uuid} ---\n")
+            try:
+                await client.write_gatt_char(char_uuid, test_bytes, response=True)
+                print(f"✓ Write SUCCESS\n")
+            except Exception as e:
+                print(f"✗ Write FAILED: {e}\n")
+                import traceback
+                traceback.print_exc()
+
+            print(f"\n--- Post-write (waiting 5s for response) ---\n")
+            await asyncio.sleep(5)
+
+            print("\nTest complete. Press Ctrl+C to exit.\n")
+            await asyncio.sleep(30)
+
+    except Exception as e:
+        print(f"Error: {e}")
+
+
 async def control_device(address):
     """Interactive keyboard control for treadmill speed."""
     print(f"Connecting to {address}...\n")
@@ -249,10 +315,12 @@ async def control_device(address):
         cmd = mph_to_bytes(mph)
         hex_str = " ".join(f"{b:02x}" for b in cmd)
         try:
-            await client.write_gatt_char(TREADMILL_CONTROL_UUID, cmd)
-            print(f"→ Write: {mph:.1f} mph (bytes: {hex_str})")
+            await client.write_gatt_char(TREADMILL_CONTROL_UUID, cmd, response=True)
+            print(f"→ Write SUCCESS: {mph:.1f} mph (bytes: {hex_str}) to {TREADMILL_CONTROL_UUID}")
         except Exception as e:
-            print(f"✗ Write failed: {e}")
+            print(f"✗ Write FAILED: {e}")
+            import traceback
+            traceback.print_exc()
 
     try:
         async with BleakClient(address) as client:
@@ -262,6 +330,12 @@ async def control_device(address):
             await client.start_notify(TREADMILL_DATA_UUID, notification_handler)
             await client.start_notify(TREADMILL_STATUS_UUID, notification_handler)
             print("Monitoring: 0x2ACD (data), 0x2ADA (status)\n")
+
+            # Request control (FTMS opcode 0x00)
+            print("Requesting FTMS control...")
+            await client.write_gatt_char(TREADMILL_CONTROL_UUID, bytes([0x00]))
+            await asyncio.sleep(0.2)  # Brief delay for control grant
+            print("✓ Control granted\n")
 
             # Send initial speed
             await send_speed(client, current_speed)
@@ -299,9 +373,20 @@ async def control_device(address):
                 should_exit = True
                 print("\nExiting...")
 
-            keyboard.on_press_key("up", lambda _: on_up())
-            keyboard.on_press_key("down", lambda _: on_down())
-            keyboard.on_press_key("q", lambda _: on_quit())
+            def on_press(key):
+                """Dispatch keyboard events to handlers."""
+                try:
+                    if key == Key.up:
+                        on_up()
+                    elif key == Key.down:
+                        on_down()
+                    elif hasattr(key, 'char') and key.char == 'q':
+                        on_quit()
+                except AttributeError:
+                    pass
+
+            listener = Listener(on_press=on_press)
+            listener.start()
 
             # Keep connection alive
             try:
@@ -316,7 +401,7 @@ async def control_device(address):
     except Exception as e:
         print(f"Error: {e}")
     finally:
-        keyboard.unhook_all()
+        listener.stop()
 
 
 async def main():
@@ -337,8 +422,14 @@ async def main():
                 print("Usage: python main.py control <ADDRESS>")
                 sys.exit(1)
             await control_device(sys.argv[2])
+        elif sys.argv[1] == "test":
+            if len(sys.argv) < 5:
+                print("Usage: python main.py test <ADDRESS> <CHAR_UUID> <HEX_BYTES>")
+                print("Example: python main.py test F96CA... 00002ad9-0000-1000-8000-00805f9b34fb '05 80 00'")
+                sys.exit(1)
+            await test_device(sys.argv[2], sys.argv[3], sys.argv[4])
         else:
-            print("Usage: python main.py [scan|inspect <ADDRESS>|monitor <ADDRESS>|control <ADDRESS>]")
+            print("Usage: python main.py [scan|inspect <ADDRESS>|monitor <ADDRESS>|control <ADDRESS>|test <ADDRESS> <CHAR_UUID> <HEX_BYTES>]")
             sys.exit(1)
     else:
         await scan()
