@@ -1,5 +1,8 @@
-- Use `mint` to track all issues and tickets. Run `mise -h` for more info.
-- Don't ever look at the mint issues file. Use `mint` for all mint-related work.
-- This project uses `uv` to manage the project and run Python.
-- Always read README.md before performing any work.
+- Always read README.md before starting a task.
+- Always include tests for new code.
+- Always use RGR, even for smaller changes. Write tests first. Confirm they fail. Write the code to make them pass. Confirm they pass.
+- Use `mise` for all build, test, etc. commands.
+- Always run `mise run check` when you're done.
+- Use `mint` for all task tracking and issue management. Run `mint -h` to see all available commands.
+- Use `jj`, not `git`, for all git commands.
 - Always refer to me as Mr. Tigglesworth, and address me as such with every message.

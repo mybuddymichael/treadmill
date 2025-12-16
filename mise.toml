@@ -1,0 +1,33 @@
+[tools]
+go = "1.25.3"
+
+[tasks.test]
+run = "go test ./..."
+
+[tasks.coverage]
+run = "go test -coverprofile=/tmp/coverage.out ./... && go tool cover -func=/tmp/coverage.out"
+
+[tasks.build-dev]
+run = "go build -o tread -ldflags=\"-X main.version=dev-$(jj log -r @ -T 'change_id' --no-graph | cut -c1-4)\""
+sources = ["**/*.go"]
+outputs = ["tread"]
+
+[tasks.run]
+run = "go run ."
+
+[tasks.format]
+run = "gofumpt -l -w ."
+
+[tasks.lint]
+run = "golangci-lint run"
+
+[tasks.check]
+alias = "c"
+depends = ["format", "lint", "test"]
+depends_post = ["build-dev"]
+
+# [tasks.changelog]
+# run = "git-cliff -o CHANGELOG.md"
+#
+# [tasks.release]
+# run = "./release.sh"

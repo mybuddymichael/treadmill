@@ -11,16 +11,73 @@ issues:
     comments:
     - "Install required tools: blueutil (brew install blueutil), LightBlue app, and Python bleak library (pip install bleak)"
     - Install bleak Python library for programmatic BLE control (uv add bleak)
+  09l:
+    id: 09l
+    title: Implement FTMS speed control protocol
+    status: open
+    created_at: 2025-12-15T22:06:21.288457-08:00
+    updated_at: 2025-12-15T22:06:55.291894-08:00
+    depends_on:
+    - 3cy
+    blocks:
+    - p8uq
+    - 5u3
+    comments:
+    - "Convert mph to FTMS byte protocol: opcode 0x02 for Set Target Speed, speed in 0.01 km/h units (little-endian). Write to FTMS control characteristic UUID 0x2AD9. Add speed validation to clamp 0.6-1.4 mph range."
+  0m4v:
+    id: 0m4v
+    title: Build automated speed variation CLI tool
+    status: open
+    created_at: 2025-12-15T22:25:09.647984-08:00
+    updated_at: 2025-12-15T22:25:33.476319-08:00
+    depends_on:
+    - 5u3
+    - 41vm
+    comments:
+    - "Final deliverable: Go CLI tool that connects to treadmill and continuously varies speed randomly within 0.6-1.4 mph range every 30s. Should handle connection lifecycle, error recovery, and graceful shutdown."
+  3cy:
+    id: 3cy
+    title: Connect to BLE device by address
+    status: closed
+    created_at: 2025-12-15T22:06:21.197339-08:00
+    updated_at: 2025-12-15T22:51:15.231719-08:00
+    blocks:
+    - 09l
+    - rpt
+    - p8uq
+    - 41vm
+    comments:
+    - Implement function to connect to specific device address using tinygo.org/x/bluetooth. Need to maintain connection handle and implement error handling. Should take device address as parameter and return connected device/client.
+    - Refactor inspectDevice's inline connection code into a standalone connectDevice() function that returns a bluetooth.Device for reuse across monitor/control/auto modes. Focus on Go implementation.
+  41vm:
+    id: 41vm
+    title: Implement CLI mode routing
+    status: open
+    created_at: 2025-12-15T22:25:33.476319-08:00
+    updated_at: 2025-12-15T22:25:39.703894-08:00
+    depends_on:
+    - 3cy
+    - p8uq
+    - rpt
+    blocks:
+    - 0m4v
+    comments:
+    - "Add command-line interface for modes: scan (default), inspect <addr>, monitor <addr>, control <addr>, auto <addr>. Mirror Python version's CLI structure in Go."
   5u3:
     id: 5u3
     title: Implement random speed variation loop
     status: open
     created_at: 2025-12-15T13:07:06.32379-08:00
-    updated_at: 2025-12-15T13:07:06.323792-08:00
+    updated_at: 2025-12-15T22:25:33.379978-08:00
     depends_on:
     - ryv
+    - 09l
+    blocks:
+    - 0m4v
     comments:
     - Create automation script that randomly varies speed within configured range at regular intervals (e.g., every 30s)
+    - Create loop that randomly varies treadmill speed within safe range. Should use speed control functions to change speed at random intervals with random speed deltas.
+    - Implement as 'auto' mode in Go CLI. Random variation of speed within configured range at intervals. Should use ticker for timing, handle signals for graceful shutdown.
   68j:
     id: 68j
     title: Test speed control write operations
@@ -45,6 +102,19 @@ issues:
     - 68j
     comments:
     - "The keyboard.on_press_key() function fails with ValueError for 'q' key on macOS:\n\nError: (\"Key 'q' is not mapped to any known key.\", ValueError('Unrecognized character: q'))\n\nThis occurs when running the control command. Need to investigate alternative keyboard input methods:\n- pynput library\n- aioconsole for async stdin\n- raw terminal input with termios\n\nMust support arrow keys (↑/↓) and quit command on macOS."
+  p8uq:
+    id: p8uq
+    title: Keyboard control interface
+    status: open
+    created_at: 2025-12-15T22:06:21.486919-08:00
+    updated_at: 2025-12-15T22:25:39.609808-08:00
+    depends_on:
+    - 3cy
+    - 09l
+    blocks:
+    - 41vm
+    comments:
+    - Implement keyboard input handling for up/down arrow keys to adjust speed incrementally, q key to quit. Maintain current speed state, apply rate limiting (0.2s min interval), display current speed.
   qwb:
     id: qwb
     title: Inspect device services and characteristics
@@ -57,6 +127,18 @@ issues:
     - ryv
     comments:
     - Connect to device and enumerate all BLE services/characteristics, noting UUIDs and properties (readable/writable/notifiable)
+  rpt:
+    id: rpt
+    title: Monitor FTMS notifications
+    status: open
+    created_at: 2025-12-15T22:06:21.384323-08:00
+    updated_at: 2025-12-15T22:25:39.703894-08:00
+    depends_on:
+    - 3cy
+    blocks:
+    - 41vm
+    comments:
+    - Subscribe to treadmill data characteristic (UUID 0x2ACD) and status characteristic (UUID 0x2ADA). Implement notification callback handlers to receive and display formatted data with timestamps.
   ryv:
     id: ryv
     title: Reverse engineer speed control characteristic
