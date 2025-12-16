@@ -256,3 +256,49 @@ func TestFindCharacteristic_NotFound(t *testing.T) {
 		t.Errorf("Expected 'not found' in error, got: %v", err)
 	}
 }
+
+func TestGetDecoderForUUID_TreadmillData(t *testing.T) {
+	decoder := getDecoderForUUID(treadmillDataUUID)
+	if decoder == nil {
+		t.Fatal("Expected decoder for treadmill data UUID")
+	}
+
+	// Test that decoder returns expected output format
+	result := decoder([]byte{
+		0x00, 0x02,
+		0xA0, 0x00, // Speed
+		0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00,
+		0x2D, 0x00, // Elapsed
+	})
+
+	if !strings.Contains(result, "Speed:") {
+		t.Errorf("Expected 'Speed:' in decoded output, got: %s", result)
+	}
+}
+
+func TestGetDecoderForUUID_FitnessMachineStatus(t *testing.T) {
+	decoder := getDecoderForUUID(ftmsStatusUUID)
+	if decoder == nil {
+		t.Fatal("Expected decoder for status UUID")
+	}
+
+	result := decoder([]byte{0x05, 0xA0, 0x00})
+	if !strings.Contains(result, "Target Speed Changed") {
+		t.Errorf("Expected 'Target Speed Changed', got: %s", result)
+	}
+}
+
+func TestGetDecoderForUUID_UnknownUUID(t *testing.T) {
+	decoder := getDecoderForUUID("00001234-0000-1000-8000-00805f9b34fb")
+	if decoder == nil {
+		t.Fatal("Expected fallback decoder for unknown UUID")
+	}
+
+	// Fallback should return hex representation
+	result := decoder([]byte{0xFF, 0xAA, 0xBB})
+	if !strings.Contains(result, "ff aa bb") {
+		t.Errorf("Expected hex output, got: %s", result)
+	}
+}

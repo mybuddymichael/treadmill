@@ -98,9 +98,18 @@ func run() error {
 		return inspectDevice(os.Args[2])
 	case "monitor":
 		if len(os.Args) < 3 {
-			return fmt.Errorf("usage: tread monitor <ADDRESS>")
+			return fmt.Errorf("usage: tread monitor [--all-notifications] <ADDRESS>")
 		}
-		return monitorDevice(os.Args[2])
+		allNotifications := false
+		addr := os.Args[2]
+		if os.Args[2] == "--all-notifications" {
+			if len(os.Args) < 4 {
+				return fmt.Errorf("usage: tread monitor [--all-notifications] <ADDRESS>")
+			}
+			allNotifications = true
+			addr = os.Args[3]
+		}
+		return monitorDevice(addr, allNotifications)
 	default:
 		// Backward compat: bare address calls inspect
 		return inspectDevice(cmd)
@@ -162,6 +171,9 @@ type DeviceService interface {
 	DiscoverCharacteristics(uuids []bluetooth.UUID) ([]bluetooth.DeviceCharacteristic, error)
 }
 
+// CharacteristicDecoder is a function that decodes characteristic data to a string
+type CharacteristicDecoder func(data []byte) string
+
 // bluetoothDeviceService wraps bluetooth.DeviceService to implement DeviceService interface
 type bluetoothDeviceService struct {
 	bluetooth.DeviceService
@@ -185,7 +197,64 @@ func findCharacteristic(service DeviceService, uuid string) (*bluetooth.DeviceCh
 	return nil, fmt.Errorf("characteristic %s not found", uuid)
 }
 
-func monitorDevice(addrStr string) error {
+// getDecoderForUUID returns the appropriate decoder function for a characteristic UUID
+func getDecoderForUUID(uuid string) CharacteristicDecoder {
+	switch uuid {
+	case treadmillDataUUID:
+		return decodeTreadmillData
+	case ftmsStatusUUID:
+		return decodeFitnessMachineStatus
+	default:
+		// Fallback: return hex decoder
+		return func(data []byte) string {
+			return fmt.Sprintf("% x", data)
+		}
+	}
+}
+
+// NotifiableCharacteristic represents a characteristic that supports notifications
+type NotifiableCharacteristic struct {
+	Char     *bluetooth.DeviceCharacteristic
+	CharName string
+	UUID     string
+}
+
+// discoverAllNotifiableChars finds all characteristics across all services
+// Returns all characteristics (not just notifiable ones) with friendly names
+func discoverAllNotifiableChars(device *bluetooth.Device) ([]NotifiableCharacteristic, error) {
+	services, err := device.DiscoverServices(nil)
+	if err != nil {
+		return nil, fmt.Errorf("discover services: %w", err)
+	}
+
+	var allChars []NotifiableCharacteristic
+
+	for _, service := range services {
+		chars, err := service.DiscoverCharacteristics(nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: discover characteristics for service %s: %v\n", service.UUID().String(), err)
+			continue
+		}
+
+		for i := range chars {
+			char := chars[i]
+			charUUID := char.UUID().String()
+			charName := characteristicNames[charUUID]
+			if charName == "" {
+				charName = charUUID
+			}
+			allChars = append(allChars, NotifiableCharacteristic{
+				Char:     &chars[i],
+				CharName: charName,
+				UUID:     charUUID,
+			})
+		}
+	}
+
+	return allChars, nil
+}
+
+func monitorDevice(addrStr string, allNotifications bool) error {
 	fmt.Printf("Connecting to %s...\n\n", addrStr)
 
 	device, err := connectDevice(addrStr)
@@ -199,45 +268,59 @@ func monitorDevice(addrStr string) error {
 	}()
 	fmt.Printf("Connected\n\n")
 
-	// Discover FTMS service
-	services, err := device.DiscoverServices([]bluetooth.UUID{
-		bluetooth.NewUUID([16]byte{
-			0x00, 0x00, 0x18, 0x26, 0x00, 0x00, 0x10, 0x00,
-			0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-		}),
-	})
-	if err != nil {
-		return fmt.Errorf("discover FTMS service: %w", err)
-	}
-
-	if len(services) == 0 {
-		return fmt.Errorf("FTMS service not found")
-	}
-
-	ftmsService := services[0]
-
-	// Characteristics to monitor
-	charsToMonitor := []struct {
-		uuid string
-		name string
-	}{
-		{treadmillDataUUID, "TREADMILL_DATA"},
-		{ftmsStatusUUID, "STATUS"},
-	}
-
+	var charsToMonitor []NotifiableCharacteristic
 	monitored := 0
 
-	for _, charInfo := range charsToMonitor {
-		char, err := findCharacteristic(bluetoothDeviceService{ftmsService}, charInfo.uuid)
+	if allNotifications {
+		// Discover all characteristics across all services
+		fmt.Println("Discovering all characteristics...")
+		allChars, err := discoverAllNotifiableChars(device)
 		if err != nil {
-			fmt.Printf("✗ %s: %v\n", charInfo.uuid, err)
-			continue
+			return fmt.Errorf("discover characteristics: %w", err)
+		}
+		charsToMonitor = allChars
+		fmt.Printf("Found %d characteristics\n\n", len(allChars))
+	} else {
+		// Default: monitor only TREADMILL_DATA and STATUS
+		services, err := device.DiscoverServices([]bluetooth.UUID{
+			bluetooth.NewUUID([16]byte{
+				0x00, 0x00, 0x18, 0x26, 0x00, 0x00, 0x10, 0x00,
+				0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
+			}),
+		})
+		if err != nil {
+			return fmt.Errorf("discover FTMS service: %w", err)
 		}
 
-		// Capture loop variable to avoid closure issues
-		charName := charInfo.name
+		if len(services) == 0 {
+			return fmt.Errorf("FTMS service not found")
+		}
 
-		err = char.EnableNotifications(func(buf []byte) {
+		ftmsService := services[0]
+
+		// Find the two default characteristics
+		for _, uuid := range []string{treadmillDataUUID, ftmsStatusUUID} {
+			char, err := findCharacteristic(bluetoothDeviceService{ftmsService}, uuid)
+			if err == nil {
+				charName := characteristicNames[uuid]
+				if charName == "" {
+					charName = uuid
+				}
+				charsToMonitor = append(charsToMonitor, NotifiableCharacteristic{
+					Char:     char,
+					CharName: charName,
+					UUID:     uuid,
+				})
+			}
+		}
+	}
+
+	// Enable notifications on discovered characteristics
+	for _, charInfo := range charsToMonitor {
+		// Capture for closure
+		captured := charInfo
+
+		err := captured.Char.EnableNotifications(func(buf []byte) {
 			defer func() {
 				if r := recover(); r != nil {
 					fmt.Fprintf(os.Stderr, "[ERROR] Callback panic: %v\n", r)
@@ -246,21 +329,17 @@ func monitorDevice(addrStr string) error {
 
 			timestamp := time.Now().Format("15:04:05.000")
 
-			// Decode based on characteristic
-			var decoded string
-			if charName == "TREADMILL_DATA" {
-				decoded = decodeTreadmillData(buf)
-			} else {
-				decoded = decodeFitnessMachineStatus(buf)
-			}
+			// Use decoder for characteristic
+			decoder := getDecoderForUUID(captured.UUID)
+			decoded := decoder(buf)
 
-			fmt.Printf("[%s] %s | %s\n", timestamp, charName, decoded)
+			fmt.Printf("[%s] %s | %s\n", timestamp, captured.CharName, decoded)
 		})
 
 		if err != nil {
-			fmt.Printf("✗ Could not monitor %s: %v\n", charInfo.uuid, err)
+			fmt.Printf("✗ Could not monitor %s: %v\n", charInfo.UUID, err)
 		} else {
-			fmt.Printf("✓ Monitoring %s\n", charInfo.uuid)
+			fmt.Printf("✓ Monitoring %s\n", charInfo.UUID)
 			monitored++
 		}
 	}
