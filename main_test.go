@@ -181,6 +181,45 @@ func TestDecodeFitnessMachineStatus_UnknownOpCode(t *testing.T) {
 	}
 }
 
+func TestDecodeFitnessMachineStatus_PauseTreadmill(t *testing.T) {
+	// Status code 02 02 = pause treadmill
+	data := []byte{0x02, 0x02}
+	result := decodeFitnessMachineStatus(data)
+
+	if !strings.Contains(result, "Stopped/Paused") {
+		t.Errorf("Expected 'Stopped/Paused' for 02 02, got: %s", result)
+	}
+	if !strings.Contains(result, "0x02") {
+		t.Errorf("Expected opcode 0x02 in output, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_EndWorkout(t *testing.T) {
+	// Status code 02 01 = end workout
+	data := []byte{0x02, 0x01}
+	result := decodeFitnessMachineStatus(data)
+
+	if !strings.Contains(result, "Stopped/Paused") && !strings.Contains(result, "End Workout") {
+		t.Errorf("Expected status name for 02 01, got: %s", result)
+	}
+	if !strings.Contains(result, "0x02") {
+		t.Errorf("Expected opcode 0x02 in output, got: %s", result)
+	}
+}
+
+func TestDecodeFitnessMachineStatus_StartMovement(t *testing.T) {
+	// Status code 04 = start movement (NOT "Stop by User")
+	data := []byte{0x04}
+	result := decodeFitnessMachineStatus(data)
+
+	if strings.Contains(result, "Stop by User") {
+		t.Errorf("Should NOT show 'Stop by User' for 0x04, got: %s", result)
+	}
+	if !strings.Contains(result, "0x04") {
+		t.Errorf("Expected opcode 0x04 in output, got: %s", result)
+	}
+}
+
 type mockService struct {
 	discoverErr error
 	chars       []bluetooth.DeviceCharacteristic

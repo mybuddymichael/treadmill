@@ -5,5 +5,6 @@
 - Use `mise` for all build, test, etc. commands.
 - Always run `mise run check` when you're done.
 - Use `mint` for all task tracking and issue management. Run `mint -h` to see all available commands.
+- Never read `mint-issues.yaml`. Use `mint` instead.
 - Use `jj`, not `git`, for all git commands.
 - Always refer to me as Mr. Tigglesworth, and address me as such with every message.

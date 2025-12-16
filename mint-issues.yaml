@@ -145,6 +145,15 @@ issues:
     - r
     comments:
     - "Confirm write protocol by testing speed commands on 0x2AD9 control point characteristic.\n\nTest plan:\n1. Add write function to main.py\n2. Write current speed value (no-op test) - safest first test\n3. Write small speed change (0.6→0.8 mph) to verify control\n4. Confirm treadmill responds to write commands\n\nExpected format: 05 [low_byte] [high_byte] (16-bit little-endian, mph × 160)\nTarget characteristic: 0x2AD9 (Fitness Machine Control Point)\n\nSafety: Test incrementally, small changes only in 0.6-1.4 mph range."
+  6nxt:
+    id: 6nxt
+    title: Fix incorrect status log message mappings
+    status: closed
+    created_at: 2025-12-16T09:24:41.534251-08:00
+    updated_at: 2025-12-16T09:27:03.432834-08:00
+    comments:
+    - "Status codes are being displayed with incorrect descriptions:\n\n1. 02 02 (pause treadmill) → Shown as 'Stopped/Paused (0x02)' - incorrect opcode shown\n2. 02 01 (end workout) → Shown as 'Stopped/Paused (0x02)' - incorrect opcode shown  \n3. 04 (start movement) → Shown as 'Stop by User (0x04)' - incorrect opcode shown\n\nThese status messages appear backwards in the code. The actual behavior contradicts what the log messages display, causing confusion when debugging/monitoring treadmill operations."
+    - "Closed with reason: Fixed: Changed status opcode 0x04 mapping from 'Stop by User' to 'Start Movement'. Tests added to verify correct behavior for pause (02 02), end workout (02 01), and start movement (04)."
   "9241":
     id: "9241"
     title: Refactor global mutable connector state
@@ -302,6 +311,14 @@ issues:
     - qwb
     comments:
     - Run BleakScanner to discover the walking pad's Bluetooth address and name
+  yfyi:
+    id: yfyi
+    title: Add --all-notifications flag to monitor mode
+    status: open
+    created_at: 2025-12-16T09:28:44.093514-08:00
+    updated_at: 2025-12-16T09:29:01.342325-08:00
+    comments:
+    - "Currently monitor mode only watches 2 characteristics: TREADMILL_DATA (0x2ACD) and STATUS (0x2ADA). Add --all-notifications flag that enables monitoring of ALL characteristics that support notifications. This allows discovering new data sources and debugging device behavior. Implementation: discover all services, collect all characteristics with notify property, enable notifications on all of them with decoded output."
   zfhj:
     id: zfhj
     title: Improve error context with wrapping

@@ -538,7 +538,7 @@ func decodeFitnessMachineStatus(data []byte) string {
 	statusMap := map[byte]string{
 		0x01: "Reset",
 		0x02: "Stopped/Paused",
-		0x04: "Stop by User",
+		0x04: "Start Movement",
 		0x05: "Target Speed Changed",
 		0x06: "Target Incline Changed",
 		0x12: "Control Permission Lost",
