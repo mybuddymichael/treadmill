@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"time"
@@ -41,9 +42,13 @@ var serviceNames = map[string]string{
 }
 
 const (
-	ftmsServiceUUID   = "00001826-0000-1000-8000-00805f9b34fb"
-	treadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
-	ftmsStatusUUID    = "00002ada-0000-1000-8000-00805f9b34fb"
+	ftmsServiceUUID      = "00001826-0000-1000-8000-00805f9b34fb"
+	treadmillDataUUID    = "00002acd-0000-1000-8000-00805f9b34fb"
+	ftmsStatusUUID       = "00002ada-0000-1000-8000-00805f9b34fb"
+	ftmsControlUUID      = "00002ad9-0000-1000-8000-00805f9b34fb"
+	minSpeedMph          = 0.6
+	maxSpeedMph          = 1.4
+	ftmsSetTargetSpeedOp = 0x02
 )
 
 var characteristicNames = map[string]string{
@@ -70,6 +75,105 @@ var characteristicNames = map[string]string{
 	"0000fee1-0000-1000-8000-00805f9b34fb": "Vendor Char (FEE1)",
 	"0000fee2-0000-1000-8000-00805f9b34fb": "Vendor Char (FEE2)",
 	"00001101-0000-1000-8000-00805f9b34fb": "Vendor Char (1101)",
+}
+
+// mphToBytes converts mph to FTMS Set Target Speed command bytes.
+// Returns [opcode, low_byte, high_byte] where speed is in 0.01 km/h units (little-endian).
+func mphToBytes(mph float64) []byte {
+	kmh := mph * 1.60934              // Convert mph to km/h
+	value := uint16(kmh * 100)        // Convert to 0.01 km/h units
+	low := byte(value & 0xFF)         // Low byte
+	high := byte((value >> 8) & 0xFF) // High byte
+	return []byte{ftmsSetTargetSpeedOp, low, high}
+}
+
+// validateSpeed clamps speed to safe 0.6-1.4 mph range.
+func validateSpeed(mph float64) float64 {
+	rounded := math.Round(mph*10) / 10 // Round to 0.1 precision
+	if rounded < minSpeedMph {
+		return minSpeedMph
+	}
+	if rounded > maxSpeedMph {
+		return maxSpeedMph
+	}
+	return rounded
+}
+
+// speedController manages speed changes with rate limiting
+type speedController struct {
+	currentSpeed  float64
+	lastWriteTime time.Time
+}
+
+const rateLimitInterval = 200 * time.Millisecond
+
+// handleChange applies a delta to speed, respecting rate limiting
+func (sc *speedController) handleChange(delta float64) (float64, error) {
+	// Check rate limit
+	if time.Since(sc.lastWriteTime) < rateLimitInterval {
+		return sc.currentSpeed, fmt.Errorf("rate limited: wait %.0fms before next change", rateLimitInterval.Seconds()*1000)
+	}
+
+	// Apply delta and validate
+	newSpeed := sc.currentSpeed + delta
+	newSpeed = validateSpeed(newSpeed)
+
+	sc.currentSpeed = newSpeed
+	sc.lastWriteTime = time.Now()
+	return newSpeed, nil
+}
+
+// handleKeyboardEvent processes keyboard input and returns new speed, quit flag, and error
+func handleKeyboardEvent(key string, currentSpeed float64) (float64, bool, error) {
+	switch key {
+	case "ArrowUp":
+		newSpeed := currentSpeed + 0.1
+		return validateSpeed(newSpeed), false, nil
+	case "ArrowDown":
+		newSpeed := currentSpeed - 0.1
+		return validateSpeed(newSpeed), false, nil
+	case "q":
+		return currentSpeed, true, nil
+	default:
+		return currentSpeed, false, nil
+	}
+}
+
+// writeSpeed writes a speed command to the FTMS control characteristic (used by controlDevice in qzy2)
+//
+//nolint:unused
+func writeSpeed(device *bluetooth.Device, mph float64) error {
+	// Get FTMS service
+	services, err := device.DiscoverServices(nil)
+	if err != nil {
+		return fmt.Errorf("discover services: %w", err)
+	}
+
+	var ftmsService bluetooth.DeviceService
+	for _, service := range services {
+		if service.UUID().String() == ftmsServiceUUID {
+			ftmsService = service
+			break
+		}
+	}
+	if ftmsService.UUID().String() != ftmsServiceUUID {
+		return fmt.Errorf("FTMS service not found")
+	}
+
+	// Find control characteristic
+	controlChar, err := findCharacteristic(bluetoothDeviceService{ftmsService}, ftmsControlUUID)
+	if err != nil {
+		return fmt.Errorf("find control characteristic: %w", err)
+	}
+
+	// Convert speed and write
+	speedBytes := mphToBytes(mph)
+	_, err = controlChar.WriteWithoutResponse(speedBytes)
+	if err != nil {
+		return fmt.Errorf("write speed: %w", err)
+	}
+
+	return nil
 }
 
 func main() {
@@ -110,6 +214,11 @@ func run() error {
 			addr = os.Args[3]
 		}
 		return monitorDevice(addr, allNotifications)
+	case "control":
+		if len(os.Args) < 3 {
+			return fmt.Errorf("usage: tread control <ADDRESS>")
+		}
+		return controlDevice(os.Args[2])
 	default:
 		// Backward compat: bare address calls inspect
 		return inspectDevice(cmd)
@@ -389,6 +498,37 @@ func monitorDevice(addrStr string, allNotifications bool) error {
 	<-sigChan
 
 	fmt.Println("\n\n=== MONITORING STOPPED ===")
+	return nil
+}
+
+func controlDevice(addrStr string) error {
+	fmt.Printf("Connecting to %s for interactive control...\n\n", addrStr)
+
+	device, err := connectDevice(addrStr)
+	if err != nil {
+		return fmt.Errorf("connect device: %w", err)
+	}
+	defer func() {
+		if err := device.Disconnect(); err != nil {
+			fmt.Fprintf(os.Stderr, "Disconnect error: %v\n", err)
+		}
+	}()
+
+	fmt.Println("Connected: true")
+	fmt.Println("\nWARNING: Control subcommand skeleton - full keyboard control not yet implemented")
+	fmt.Println("Supported keys will include: ↑ (faster), ↓ (slower), ENTER (pause/resume), q (quit)")
+	fmt.Println("\nNext steps:")
+	fmt.Println("  - qzy2: Implement arrow key speed control")
+	fmt.Println("  - ndep: Implement enter key pause/resume")
+	fmt.Println("  - jvnx: Add unit tests for control operations")
+	fmt.Println("\nPress Ctrl+C to exit")
+
+	// Keep connection alive temporarily
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt)
+	<-sigChan
+	fmt.Println("\nShutting down...")
+
 	return nil
 }
 

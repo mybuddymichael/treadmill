@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"tinygo.org/x/bluetooth"
 )
@@ -671,5 +672,208 @@ func TestNotificationCallback_ErrorLogging(t *testing.T) {
 	}
 	if loggedError == nil {
 		t.Error("Panic message should be logged")
+	}
+}
+
+func TestMphToBytes_ValidSpeeds(t *testing.T) {
+	tests := []struct {
+		mph      float64
+		expected []byte
+	}{
+		{0.6, []byte{0x02, 0x60, 0x00}}, // 0.6 mph = 0.965604 km/h = 96 * 0.01 = 0x0060 (truncated)
+		{0.8, []byte{0x02, 0x80, 0x00}}, // 0.8 mph = 1.287472 km/h = 128 * 0.01 = 0x0080 (truncated)
+		{1.0, []byte{0x02, 0xa0, 0x00}}, // 1.0 mph = 1.609340 km/h = 160 * 0.01 = 0x00a0 (truncated)
+		{1.2, []byte{0x02, 0xc1, 0x00}}, // 1.2 mph = 1.931208 km/h = 193 * 0.01 = 0x00c1 (truncated)
+		{1.4, []byte{0x02, 0xe1, 0x00}}, // 1.4 mph = 2.253076 km/h = 225 * 0.01 = 0x00e1 (truncated)
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%.1f mph", tt.mph), func(t *testing.T) {
+			result := mphToBytes(tt.mph)
+			if len(result) != 3 {
+				t.Fatalf("Expected 3 bytes, got %d", len(result))
+			}
+			if result[0] != 0x02 {
+				t.Errorf("Expected opcode 0x02, got 0x%02x", result[0])
+			}
+			if result[1] != tt.expected[1] || result[2] != tt.expected[2] {
+				t.Errorf("Expected % x, got % x", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestMphToBytes_OpcodeMustBe0x02(t *testing.T) {
+	result := mphToBytes(1.0)
+	if result[0] != 0x02 {
+		t.Errorf("Opcode must be 0x02 (Set Target Speed), got 0x%02x", result[0])
+	}
+}
+
+func TestMphToBytes_LittleEndianFormat(t *testing.T) {
+	result := mphToBytes(1.0)
+	// 1.0 mph = 160 in 0.01 km/h units = 0x00A0
+	// Little-endian: low byte first, then high byte
+	if result[1] != 0xA0 || result[2] != 0x00 {
+		t.Errorf("Expected little-endian [0xA0, 0x00], got [0x%02x, 0x%02x]", result[1], result[2])
+	}
+}
+
+func TestValidateSpeed_ClampsToMin(t *testing.T) {
+	result := validateSpeed(0.5)
+	if result != 0.6 {
+		t.Errorf("Expected 0.6 for input 0.5, got %.1f", result)
+	}
+}
+
+func TestValidateSpeed_ClampsToMax(t *testing.T) {
+	result := validateSpeed(1.5)
+	if result != 1.4 {
+		t.Errorf("Expected 1.4 for input 1.5, got %.1f", result)
+	}
+}
+
+func TestValidateSpeed_WithinRange(t *testing.T) {
+	tests := []float64{0.6, 0.8, 1.0, 1.2, 1.4}
+	for _, mph := range tests {
+		t.Run(fmt.Sprintf("%.1f mph", mph), func(t *testing.T) {
+			result := validateSpeed(mph)
+			if result != mph {
+				t.Errorf("Expected %.1f, got %.1f", mph, result)
+			}
+		})
+	}
+}
+
+func TestValidateSpeed_RoundsToOneTenth(t *testing.T) {
+	result := validateSpeed(0.95)
+	if result != 0.9 && result != 1.0 {
+		// Should round to either 0.9 or 1.0
+		t.Errorf("Expected rounding to 0.9 or 1.0, got %.1f", result)
+	}
+}
+
+func TestControlCommand_CallsRunWithCorrectArgs(t *testing.T) {
+	// This test will verify that control subcommand can be invoked
+	// and accepts address argument
+	// Will be implemented in next iteration
+	t.Skip("Control command implementation pending")
+}
+
+// qzy2: Arrow key speed control tests
+func TestArrowKeySpeed_IncrementsSpeed(t *testing.T) {
+	// Up arrow increments speed by 0.1 mph
+	currentSpeed := 1.0
+	newSpeed, shouldQuit, err := handleKeyboardEvent("ArrowUp", currentSpeed)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if shouldQuit {
+		t.Error("Should not quit on ArrowUp")
+	}
+	if newSpeed != 1.1 {
+		t.Errorf("Expected 1.1 mph, got %.1f", newSpeed)
+	}
+}
+
+func TestArrowKeySpeed_DecrementsSpeed(t *testing.T) {
+	// Down arrow decrements speed by 0.1 mph
+	currentSpeed := 1.0
+	newSpeed, shouldQuit, err := handleKeyboardEvent("ArrowDown", currentSpeed)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if shouldQuit {
+		t.Error("Should not quit on ArrowDown")
+	}
+	if newSpeed != 0.9 {
+		t.Errorf("Expected 0.9 mph, got %.1f", newSpeed)
+	}
+}
+
+func TestArrowKeySpeed_ClampsAtMin(t *testing.T) {
+	// Can't go below 0.6 mph (clamping at min)
+	currentSpeed := 0.6
+	newSpeed, shouldQuit, err := handleKeyboardEvent("ArrowDown", currentSpeed)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if shouldQuit {
+		t.Error("Should not quit on ArrowDown")
+	}
+	if newSpeed != 0.6 {
+		t.Errorf("Expected 0.6 mph (min clamp), got %.1f", newSpeed)
+	}
+}
+
+func TestArrowKeySpeed_ClampsAtMax(t *testing.T) {
+	// Can't go above 1.4 mph (clamping at max)
+	currentSpeed := 1.4
+	newSpeed, shouldQuit, err := handleKeyboardEvent("ArrowUp", currentSpeed)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if shouldQuit {
+		t.Error("Should not quit on ArrowUp")
+	}
+	if newSpeed != 1.4 {
+		t.Errorf("Expected 1.4 mph (max clamp), got %.1f", newSpeed)
+	}
+}
+
+func TestArrowKeySpeed_RateLimiting(t *testing.T) {
+	// Test rate limiting: multiple keys within 0.2s only apply first
+	// Create speed controller with mock rate limiter
+	sc := &speedController{
+		currentSpeed:  1.0,
+		lastWriteTime: time.Now().Add(-1 * time.Second), // Last write was 1s ago (safe)
+	}
+
+	// First change should succeed
+	speed1, err1 := sc.handleChange(0.1) // Increment
+	if err1 != nil {
+		t.Fatalf("First change failed: %v", err1)
+	}
+	if speed1 != 1.1 {
+		t.Errorf("Expected 1.1 after first change, got %.1f", speed1)
+	}
+
+	// Immediate second change within 0.2s should be rejected
+	speed2, err2 := sc.handleChange(0.1) // Try to increment again
+	if err2 == nil {
+		t.Error("Second change within 0.2s should be rate-limited")
+	}
+	if speed2 != 1.1 {
+		t.Errorf("Speed should not change on rate-limited request, got %.1f", speed2)
+	}
+}
+
+func TestArrowKeySpeed_WritesToDevice(t *testing.T) {
+	// Verify mphToBytes is called correctly for device writes
+	mph := 1.0
+	bytesWritten := mphToBytes(mph)
+
+	// Verify mphToBytes was called correctly (1.0 mph)
+	expected := []byte{0x02, 0xa0, 0x00}
+	if len(bytesWritten) != len(expected) {
+		t.Fatalf("Expected %d bytes, got %d", len(expected), len(bytesWritten))
+	}
+	for i := 0; i < len(expected); i++ {
+		if bytesWritten[i] != expected[i] {
+			t.Errorf("Expected bytes % x, got % x", expected, bytesWritten)
+			break
+		}
+	}
+}
+
+func TestArrowKeySpeed_QuitHandler(t *testing.T) {
+	// 'q' key triggers clean shutdown
+	currentSpeed := 1.0
+	_, shouldQuit, err := handleKeyboardEvent("q", currentSpeed)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if !shouldQuit {
+		t.Error("Expected shouldQuit=true for 'q' key")
 	}
 }

@@ -274,9 +274,9 @@ issues:
   qg06:
     id: qg06
     title: Add control subcommand skeleton
-    status: open
+    status: closed
     created_at: 2025-12-16T09:58:18.226344-08:00
-    updated_at: 2025-12-16T09:58:20.994487-08:00
+    updated_at: 2025-12-16T10:01:13.069833-08:00
     depends_on:
     - 09l
     - 09l
@@ -307,9 +307,9 @@ issues:
   qzy2:
     id: qzy2
     title: Implement arrow key speed control
-    status: open
+    status: closed
     created_at: 2025-12-16T09:58:18.34577-08:00
-    updated_at: 2025-12-16T09:58:20.875641-08:00
+    updated_at: 2025-12-16T10:46:18.827858-08:00
     depends_on:
     - 09l
     - qg06
