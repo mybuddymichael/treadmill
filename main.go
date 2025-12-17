@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"tinygo.org/x/bluetooth"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Connector abstracts BLE device connections for testing
@@ -37,10 +40,38 @@ const (
 	ftmsControlUUID = "00002ad9-0000-1000-8000-00805f9b34fb"
 )
 
+type model struct {
+	width, height int
+}
+
+func (m model) Init() tea.Cmd {
+	return nil
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+	case tea.KeyMsg:
+		cmds = append(cmds, tea.Quit)
+	}
+	return m, tea.Batch(cmds...)
+}
+
+func (m model) View() string {
+	content := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("3")).
+		Render(fmt.Sprintf("width: %d, height: %d", m.width, m.height))
+
+	return content
+}
+
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	p := tea.NewProgram(model{})
+	if _, err := p.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v", err)
 	}
 }
 
