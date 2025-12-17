@@ -14,14 +14,8 @@ Automatically vary walking pad speed randomly within a fixed range to alter step
 # Scan for devices
 ./tread
 
-# Inspect device services
-./tread inspect 12345678-1234-1234-1234-1234567890AB
-
-# Monitor FTMS notifications (TREADMILL_DATA + STATUS)
-./tread monitor 12345678-1234-1234-1234-1234567890AB
-
-# Monitor ALL characteristics that support notifications
-./tread monitor --all-notifications 12345678-1234-1234-1234-1234567890AB
+# Connect and handshake with device
+./tread 12345678-1234-1234-1234-1234567890AB
 ```
 
 **Python CLI Commands:**
