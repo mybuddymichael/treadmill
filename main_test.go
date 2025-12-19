@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"tinygo.org/x/bluetooth"
 )
@@ -83,5 +85,59 @@ func TestConnectDevice_ReturnsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "connect") {
 		t.Errorf("Expected 'connect' in error, got: %v", err)
+	}
+}
+
+func TestModelUpdate_BLEStatusMsg(t *testing.T) {
+	m := model{}
+	timestamp := time.Now()
+	msg := BLEStatusMsg{Speed: 1.2, Timestamp: timestamp}
+
+	result, _ := m.Update(msg)
+	updated := result.(model)
+
+	if math.Abs(updated.speed-1.2) > 0.01 {
+		t.Errorf("Expected speed 1.2, got %f", updated.speed)
+	}
+	if !updated.lastUpdate.Equal(timestamp) {
+		t.Errorf("Timestamp mismatch")
+	}
+	if updated.err != nil {
+		t.Errorf("Expected nil error, got %v", updated.err)
+	}
+}
+
+func TestModelUpdate_BLEErrorMsg(t *testing.T) {
+	m := model{connected: true}
+	testErr := fmt.Errorf("connection lost")
+	msg := BLEErrorMsg{Err: testErr}
+
+	result, _ := m.Update(msg)
+	updated := result.(model)
+
+	if updated.err == nil {
+		t.Fatal("Expected error to be set")
+	}
+	if updated.err.Error() != testErr.Error() {
+		t.Errorf("Error mismatch: got %v, want %v", updated.err, testErr)
+	}
+	if updated.connected {
+		t.Error("Expected connected=false after error")
+	}
+}
+
+func TestModelView_DisplaysSpeed(t *testing.T) {
+	m := model{
+		connected: true,
+		speed:     1.5,
+	}
+
+	view := m.View()
+
+	if !strings.Contains(view, "1.5") {
+		t.Errorf("Expected view to contain '1.5', got: %s", view)
+	}
+	if !strings.Contains(view, "mph") {
+		t.Errorf("Expected view to contain 'mph', got: %s", view)
 	}
 }

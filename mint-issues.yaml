@@ -50,6 +50,18 @@ issues:
     - cv7g
     comments:
     - "Callbacks have no error handling. If decoder panics, unclear behavior. Fix: Add defer/recover inside callback with error logging."
+  18af:
+    id: 18af
+    title: "Phase 3: Implement BLE notification bridge (RGR)"
+    status: open
+    created_at: 2025-12-19T10:19:38.886798-08:00
+    updated_at: 2025-12-19T10:21:49.414031-08:00
+    depends_on:
+    - kifd
+    blocks:
+    - 72q2
+    comments:
+    - "Update ble_handler_test.go:\n- TestSubscribeToNotifications_WritesToChannel\n- Mock characteristic, verify callback writes to msgChan\n- Verify decoded speed sent as BLEStatusMsg\n\nImplement in ble_handler.go:\n- subscribeToNotifications(char *bluetooth.DeviceCharacteristic, msgChan chan tea.Msg) error\n- Call char.EnableNotifications with callback\n- Callback: decode speed, write BLEStatusMsg{Speed, Timestamp} to msgChan\n- Use FTMS Treadmill Data UUID: 00002acd-0000-1000-8000-00805f9b34fb"
   24y6:
     id: 24y6
     title: Expand test coverage for critical paths
@@ -77,6 +89,18 @@ issues:
     comments:
     - Implement function to connect to specific device address using tinygo.org/x/bluetooth. Need to maintain connection handle and implement error handling. Should take device address as parameter and return connected device/client.
     - Refactor inspectDevice's inline connection code into a standalone connectDevice() function that returns a bluetooth.Device for reuse across monitor/control/auto modes. Focus on Go implementation.
+  3tvl:
+    id: 3tvl
+    title: "Phase 5: Validate with mise run check"
+    status: open
+    created_at: 2025-12-19T10:19:52.694704-08:00
+    updated_at: 2025-12-19T10:21:26.628444-08:00
+    depends_on:
+    - 72q2
+    blocks:
+    - wx84
+    comments:
+    - "Run mise run check to validate all code:\n- Format\n- Lint\n- Test\n- Build\n\nEnsure all phases pass before closing WX84."
   41vm:
     id: 41vm
     title: Implement CLI mode routing
@@ -159,6 +183,18 @@ issues:
     comments:
     - "Status codes are being displayed with incorrect descriptions:\n\n1. 02 02 (pause treadmill) → Shown as 'Stopped/Paused (0x02)' - incorrect opcode shown\n2. 02 01 (end workout) → Shown as 'Stopped/Paused (0x02)' - incorrect opcode shown  \n3. 04 (start movement) → Shown as 'Stop by User (0x04)' - incorrect opcode shown\n\nThese status messages appear backwards in the code. The actual behavior contradicts what the log messages display, causing confusion when debugging/monitoring treadmill operations."
     - "Closed with reason: Fixed: Changed status opcode 0x04 mapping from 'Stop by User' to 'Start Movement'. Tests added to verify correct behavior for pause (02 02), end workout (02 01), and start movement (04)."
+  72q2:
+    id: 72q2
+    title: "Phase 4: Implement Init command and channel polling (RGR)"
+    status: open
+    created_at: 2025-12-19T10:19:47.190065-08:00
+    updated_at: 2025-12-19T10:21:49.414031-08:00
+    depends_on:
+    - 18af
+    blocks:
+    - 3tvl
+    comments:
+    - "Update main_test.go:\n- TestModelInit_StartsBLEConnection\n- TestWaitForMsg_ReadsFromChannel\n\nUpdate main.go:\n- Add msgChan chan tea.Msg to model struct\n- Implement waitForMsg(msgChan) tea.Cmd - reads from channel, returns msg\n- Implement initBLEConnection() Cmd:\n  - Spawn goroutine: connect → discover FTMS service (00001826-...) → find char (00002acd-...) → subscribeToNotifications\n  - Return BLEConnectedMsg or BLEErrorMsg\n- Update Init(): create msgChan, return tea.Batch(initBLEConnection, waitForMsg)\n- Update Update() for BLEStatusMsg: return waitForMsg(m.msgChan) to continue polling"
   "9241":
     id: "9241"
     title: Refactor global mutable connector state
@@ -230,6 +266,19 @@ issues:
     - 09l
     comments:
     - Add unit and integration tests for FTMS speed control write operations and key handling
+  kifd:
+    id: kifd
+    title: "Phase 2: Add model messages for BLE (RGR)"
+    status: closed
+    created_at: 2025-12-19T10:19:29.979502-08:00
+    updated_at: 2025-12-19T10:41:11.537686-08:00
+    depends_on:
+    - txr5
+    blocks:
+    - 18af
+    comments:
+    - "Update main_test.go with tests:\n- TestModelUpdate_BLEStatusMsg\n- TestModelUpdate_BLEErrorMsg\n- TestModelView_DisplaysSpeed\n\nUpdate main.go:\n- Add BLEStatusMsg, BLEErrorMsg, BLEConnectedMsg types\n- Extend model struct with BLE state (speed, lastUpdate, connected, err)\n- Update Update() to handle BLE messages\n- Update View() to display speed"
+    - "Closed with reason: Completed: Added BLE message types (BLEConnectedMsg, BLEStatusMsg, BLEErrorMsg), extended model with speed/lastUpdate/connected/err fields, updated Update() handler and View() display. All 3 tests pass (TestModelUpdate_BLEStatusMsg, TestModelUpdate_BLEErrorMsg, TestModelView_DisplaysSpeed). RGR methodology followed."
   ndep:
     id: ndep
     title: Implement enter key pause/resume
@@ -348,6 +397,24 @@ issues:
     updated_at: 2025-12-16T07:58:25.465734-08:00
     comments:
     - "Connect() has no timeout. If device is off/out of range, hangs indefinitely. Poor UX. Fix: Add timeout with context or timer."
+  txr5:
+    id: txr5
+    title: "Phase 1: Implement speed decoding (RGR)"
+    status: closed
+    created_at: 2025-12-19T10:19:22.818455-08:00
+    updated_at: 2025-12-19T10:33:56.396728-08:00
+    blocks:
+    - kifd
+    comments:
+    - "Create ble_handler_test.go with test cases for decodeTreadmillSpeed:\n- TestDecodeTreadmillSpeed_1mph: []byte{0xa0, 0x00} → 1.0 mph\n- TestDecodeTreadmillSpeed_ZeroSpeed: []byte{0x00, 0x00} → 0.0 mph\n- TestDecodeTreadmillSpeed_HalfMph: []byte{0x50, 0x00} → 0.5 mph\n- TestDecodeTreadmillSpeed_InvalidFormat: []byte{0x00} → error\n\nCreate ble_handler.go with decodeTreadmillSpeed implementation.\nFormula: value = int(data[0]) | (int(data[1]) << 8); mph = (float64(value) / 100.0) / 1.60934"
+  wx84:
+    id: wx84
+    title: Add real-time speed display to BubbleTea UI
+    status: open
+    created_at: 2025-12-19T10:16:35.710629-08:00
+    updated_at: 2025-12-19T10:21:49.414031-08:00
+    depends_on:
+    - 3tvl
   yde:
     id: yde
     title: Scan for walking pad Bluetooth device

@@ -42,6 +42,23 @@ const (
 
 type model struct {
 	width, height int
+	// BLE state
+	speed      float64
+	lastUpdate time.Time
+	connected  bool
+	err        error
+}
+
+// BLE message types
+type BLEConnectedMsg struct{}
+
+type BLEStatusMsg struct {
+	Speed     float64
+	Timestamp time.Time
+}
+
+type BLEErrorMsg struct {
+	Err error
 }
 
 func (m model) Init() tea.Cmd {
@@ -54,6 +71,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+	case BLEConnectedMsg:
+		m.connected = true
+		m.err = nil
+	case BLEStatusMsg:
+		m.speed = msg.Speed
+		m.lastUpdate = msg.Timestamp
+		m.err = nil
+	case BLEErrorMsg:
+		m.err = msg.Err
+		m.connected = false
 	case tea.KeyMsg:
 		cmds = append(cmds, tea.Quit)
 	}
@@ -61,11 +88,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) View() string {
-	content := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("3")).
-		Render(fmt.Sprintf("width: %d, height: %d", m.width, m.height))
-
-	return content
+	var status string
+	switch {
+	case m.err != nil:
+		status = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("1")).
+			Render(fmt.Sprintf("Error: %v", m.err))
+	case m.connected:
+		status = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("2")).
+			Render(fmt.Sprintf("Speed: %.1f mph", m.speed))
+	default:
+		status = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("3")).
+			Render("Disconnected")
+	}
+	return status
 }
 
 func main() {
