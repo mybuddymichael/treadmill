@@ -103,24 +103,26 @@ Device reports current speed as `05 [low] [high]` (observe-only, not for writing
 **Working Range:** 0.6-1.4 mph
 
 
-### 4. Automate Random Speed Changes
+### 4. Speed Distribution Strategy (Markov Chain)
 
-```python
-import random
-import asyncio
+Goal: Median speed 0.6 mph with distribution:
+- 60% time at 0.6 mph (low)
+- 30% time at 0.8 mph (medium)
+- 10% time at 1.0 mph (high)
 
-async def random_speed_loop(client, uuid, min_mph, max_mph):
-    # Request control first
-    await client.write_gatt_char(uuid, bytes([0x00]))
+Constraint: Max ±0.2 mph change, every 3 minutes.
 
-    while True:
-        mph = random.uniform(min_mph, max_mph)
-        kmh = mph * 1.60934
-        value = int(kmh * 100)
-        speed_cmd = bytes([0x02, value & 0xFF, value >> 8])
-        await client.write_gatt_char(uuid, speed_cmd)
-        await asyncio.sleep(30)  # Change every 30s
-```
+**Solution: Use a Markov chain with state-dependent transition probabilities.**
+
+From each state, calculate reachable states and renormalize the desired distribution to them:
+
+| Current State | Reachable | Transition Probabilities |
+|---|---|---|
+| **0.6 mph** | 0.6, 0.8 | 66.7% → 0.6, 33.3% → 0.8 |
+| **0.8 mph** | 0.6, 0.8, 1.0 | 60% → 0.6, 30% → 0.8, 10% → 1.0 |
+| **1.0 mph** | 0.8, 1.0 | 75% → 0.8, 25% → 1.0 |
+
+*Calculation:* From 0.6, reachable distribution is {60%, 30%}. Normalize: 60/(60+30) = 66.7%, 30/(60+30) = 33.3%.
 
 
 ## Next Steps

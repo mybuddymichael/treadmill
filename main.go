@@ -3,14 +3,13 @@ package main
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
-	"os/signal"
 	"time"
-
-	"tinygo.org/x/bluetooth"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"tinygo.org/x/bluetooth"
 )
 
 // Connector abstracts BLE device connections for testing
@@ -40,27 +39,48 @@ const (
 	ftmsControlUUID       = "00002ad9-0000-1000-8000-00805f9b34fb"
 	ftmsTreadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
 	treadmillAddress      = "12345678-1234-1234-1234-1234567890AB"
+
+	speedTickInterval = 3 * time.Minute
+	countdownInterval = 1 * time.Second
 )
 
 type model struct {
 	width, height int
 	// BLE state
-	speed       float64
-	targetSpeed float64
-	lastUpdate  time.Time
-	connected   bool
-	err         error
-	msgChan     chan tea.Msg
-	controlChar *bluetooth.DeviceCharacteristic
+	speed           float64
+	targetSpeed     float64
+	lastUpdate      time.Time
+	connected       bool
+	err             error
+	msgChan         chan tea.Msg
+	controlChar     *bluetooth.DeviceCharacteristic
+	nextSpeedChange time.Time
 }
 
-// TickMsg is sent every 10 seconds to toggle speed.
+func newModel() model {
+	return model{
+		msgChan:     make(chan tea.Msg, 10),
+		targetSpeed: 0.8,
+	}
+}
+
+// TickMsg is sent every 3 minutes to change speed.
 type TickMsg time.Time
 
-// tickEvery returns a command that fires TickMsg every 10 seconds.
-func tickEvery() tea.Cmd {
-	return tea.Every(10*time.Second, func(t time.Time) tea.Msg {
+// speedTick returns a command that fires TickMsg after 3 minutes.
+func speedTick() tea.Cmd {
+	return tea.Tick(speedTickInterval, func(t time.Time) tea.Msg {
 		return TickMsg(t)
+	})
+}
+
+// CountdownMsg is sent every second to update countdown display.
+type CountdownMsg time.Time
+
+// countdownEvery returns a command that fires CountdownMsg every second.
+func countdownEvery() tea.Cmd {
+	return tea.Every(countdownInterval, func(t time.Time) tea.Msg {
+		return CountdownMsg(t)
 	})
 }
 
@@ -76,6 +96,37 @@ type BLEStatusMsg struct {
 
 type BLEErrorMsg struct {
 	Err error
+}
+
+// nextSpeedMarkov returns the next speed based on a Markov chain transition.
+// From 0.6: 66.7% -> 0.6, 33.3% -> 0.8
+// From 0.8: 60% -> 0.6, 30% -> 0.8, 10% -> 1.0
+// From 1.0: 75% -> 0.8, 25% -> 1.0
+func nextSpeedMarkov(current float64) float64 {
+	// math/rand is acceptable here: we're generating treadmill speed patterns for UX variety,
+	// not security-critical operations. Cryptographic randomness is unnecessary overhead.
+	// nolint: gosec
+	r := rand.Float64()
+	if current == 0.6 {
+		if r < 0.667 {
+			return 0.6
+		}
+		return 0.8
+	}
+	if current == 0.8 {
+		if r < 0.60 {
+			return 0.6
+		}
+		if r < 0.90 {
+			return 0.8
+		}
+		return 1.0
+	}
+	// From 1.0
+	if r < 0.75 {
+		return 0.8
+	}
+	return 1.0
 }
 
 // listenToMessages returns a command that blocks reading from msgChan and returns the message.
@@ -101,7 +152,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.connected = true
 		m.err = nil
 		m.controlChar = msg.ControlChar
-		cmds = append(cmds, tickEvery())
+		m.nextSpeedChange = time.Now().Add(speedTickInterval)
+		cmds = append(cmds, tea.Batch(speedTick(), countdownEvery()))
 	case BLEStatusMsg:
 		m.speed = msg.Speed
 		m.lastUpdate = msg.Timestamp
@@ -113,17 +165,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		cmds = append(cmds, tea.Quit)
 	case TickMsg:
-		if m.targetSpeed >= 0.75 && m.targetSpeed <= 0.85 {
-			m.targetSpeed = 0.6
-		} else {
-			m.targetSpeed = 0.8
-		}
+		m.targetSpeed = nextSpeedMarkov(m.targetSpeed)
 		if m.controlChar != nil {
 			if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
 				m.err = fmt.Errorf("speed write failed: %w", err)
 			}
 		}
-		cmds = append(cmds, tickEvery())
+		m.nextSpeedChange = time.Now().Add(speedTickInterval)
+		cmds = append(cmds, speedTick())
+	case CountdownMsg:
+		// Trigger UI refresh
+		cmds = append(cmds, countdownEvery())
 	}
 	return m, tea.Batch(cmds...)
 }
@@ -136,9 +188,12 @@ func (m model) View() string {
 			Foreground(lipgloss.Color("1")).
 			Render(fmt.Sprintf("Error: %v", m.err))
 	case m.connected:
+		remaining := max(time.Until(m.nextSpeedChange), 0)
+		mins := int(remaining.Minutes())
+		secs := int(remaining.Seconds()) % 60
 		status = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("2")).
-			Render(fmt.Sprintf("Speed: %.1f mph", m.speed))
+			Render(fmt.Sprintf("Speed: %.1f mph | Next: %02d:%02d", m.speed, mins, secs))
 	default:
 		status = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("3")).
@@ -154,129 +209,8 @@ func main() {
 		return
 	}
 
-	p := tea.NewProgram(model{msgChan: make(chan tea.Msg, 10)})
+	p := tea.NewProgram(newModel())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v", err)
 	}
-}
-
-// nolint: unused
-func run() error {
-	if err := adapter.Enable(); err != nil {
-		return fmt.Errorf("enable BLE stack: %w", err)
-	}
-
-	if len(os.Args) < 2 {
-		return scanDevices()
-	}
-
-	if len(os.Args) == 2 {
-		return connectAndHandshake(os.Args[1])
-	}
-
-	return fmt.Errorf("usage: tread [ADDRESS]")
-}
-
-// nolint: unused
-func scanDevices() error {
-	fmt.Println("Scanning for BLE devices...")
-
-	// Track seen devices
-	seen := make(map[string]bool)
-
-	// Start scanning in goroutine (Scan blocks until stopped)
-	go func() {
-		err := adapter.Scan(func(_ *bluetooth.Adapter, result bluetooth.ScanResult) {
-			addr := result.Address.String()
-			if seen[addr] {
-				return
-			}
-			seen[addr] = true
-
-			name := result.LocalName()
-			if name == "" {
-				name = "<unknown>"
-			}
-			fmt.Printf("%-30s %s (RSSI: %d dBm)\n", name, addr, result.RSSI)
-		})
-		if err != nil {
-			fmt.Printf("scan error: %v\n", err)
-		}
-	}()
-
-	// Scan for 4 seconds then stop
-	time.Sleep(4 * time.Second)
-	if err := adapter.StopScan(); err != nil {
-		return fmt.Errorf("stop scan: %w", err)
-	}
-	fmt.Printf("\nFound %d unique devices\n", len(seen))
-	return nil
-}
-
-// nolint: unused
-func connectAndHandshake(addrStr string) error {
-	fmt.Printf("Connecting to %s...\n", addrStr)
-
-	device, err := connectDevice(addrStr)
-	if err != nil {
-		return fmt.Errorf("connect: %w", err)
-	}
-	defer func() {
-		if err := device.Disconnect(); err != nil {
-			fmt.Fprintf(os.Stderr, "Disconnect error: %v\n", err)
-		}
-	}()
-
-	fmt.Println("Connected")
-
-	// Discover FTMS service
-	services, err := device.DiscoverServices(nil)
-	if err != nil {
-		return fmt.Errorf("discover services: %w", err)
-	}
-
-	var ftmsService bluetooth.DeviceService
-	for _, service := range services {
-		if service.UUID().String() == ftmsServiceUUID {
-			ftmsService = service
-			break
-		}
-	}
-	if ftmsService.UUID().String() != ftmsServiceUUID {
-		return fmt.Errorf("FTMS service not found")
-	}
-
-	// Find control characteristic
-	chars, err := ftmsService.DiscoverCharacteristics(nil)
-	if err != nil {
-		return fmt.Errorf("discover characteristics: %w", err)
-	}
-
-	var controlChar *bluetooth.DeviceCharacteristic
-	for i := range chars {
-		if chars[i].UUID().String() == ftmsControlUUID {
-			controlChar = &chars[i]
-			break
-		}
-	}
-	if controlChar == nil {
-		return fmt.Errorf("control characteristic not found")
-	}
-
-	// Write 0x00 to request control
-	_, err = controlChar.WriteWithoutResponse([]byte{0x00})
-	if err != nil {
-		return fmt.Errorf("handshake write: %w", err)
-	}
-
-	fmt.Println("Handshake complete")
-	fmt.Println("Press Ctrl+C to exit")
-
-	// Keep alive
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt)
-	<-sigChan
-
-	fmt.Println("\nDisconnecting...")
-	return nil
 }

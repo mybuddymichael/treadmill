@@ -217,33 +217,21 @@ func TestModelUpdate_WindowSizeMsg(t *testing.T) {
 	}
 }
 
-func TestTickEvery_ReturnsCommand(t *testing.T) {
-	cmd := tickEvery()
+func TestSpeedTick_ReturnsCommand(t *testing.T) {
+	cmd := speedTick()
 	if cmd == nil {
-		t.Fatal("Expected non-nil command from tickEvery()")
+		t.Fatal("Expected non-nil command from speedTick()")
 	}
 }
 
-func TestModelUpdate_TickMsg_TogglesSpeedDown(t *testing.T) {
-	m := model{
-		speed:       0.8,
-		targetSpeed: 0.8,
-		connected:   true,
-		msgChan:     make(chan tea.Msg, 10),
-	}
-
-	result, cmd := m.Update(TickMsg(time.Now()))
-	updated := result.(model)
-
-	if updated.targetSpeed != 0.6 {
-		t.Errorf("Expected targetSpeed 0.6, got %f", updated.targetSpeed)
-	}
+func TestCountdownEvery_ReturnsCommand(t *testing.T) {
+	cmd := countdownEvery()
 	if cmd == nil {
-		t.Fatal("Expected tickEvery command to be returned")
+		t.Fatal("Expected non-nil command from countdownEvery()")
 	}
 }
 
-func TestModelUpdate_TickMsg_TogglesSpeedUp(t *testing.T) {
+func TestModelUpdate_TickMsg_UpdatesSpeedViaMarkov(t *testing.T) {
 	m := model{
 		speed:       0.6,
 		targetSpeed: 0.6,
@@ -254,15 +242,20 @@ func TestModelUpdate_TickMsg_TogglesSpeedUp(t *testing.T) {
 	result, cmd := m.Update(TickMsg(time.Now()))
 	updated := result.(model)
 
-	if updated.targetSpeed != 0.8 {
-		t.Errorf("Expected targetSpeed 0.8, got %f", updated.targetSpeed)
+	// Should be one of the Markov outputs
+	if updated.targetSpeed != 0.6 && updated.targetSpeed != 0.8 {
+		t.Errorf("Expected targetSpeed 0.6 or 0.8, got %f", updated.targetSpeed)
 	}
 	if cmd == nil {
-		t.Fatal("Expected tickEvery command to be returned")
+		t.Fatal("Expected command to be returned")
+	}
+	// nextSpeedChange should be set
+	if updated.nextSpeedChange.IsZero() {
+		t.Error("Expected nextSpeedChange to be set")
 	}
 }
 
-func TestModelUpdate_BLEConnectedMsg_StartsTickAndStoresControlChar(t *testing.T) {
+func TestModelUpdate_BLEConnectedMsg_StartsTickersAndStoresControlChar(t *testing.T) {
 	m := model{msgChan: make(chan tea.Msg, 10)}
 
 	result, cmd := m.Update(BLEConnectedMsg{ControlChar: nil})
@@ -272,6 +265,69 @@ func TestModelUpdate_BLEConnectedMsg_StartsTickAndStoresControlChar(t *testing.T
 		t.Error("Expected connected=true after BLEConnectedMsg")
 	}
 	if cmd == nil {
-		t.Fatal("Expected command to be returned (tickEvery)")
+		t.Fatal("Expected command to be returned (speedTick and countdownEvery)")
+	}
+	if updated.nextSpeedChange.IsZero() {
+		t.Error("Expected nextSpeedChange to be set")
+	}
+}
+
+func TestNextSpeedMarkov_From0_6(t *testing.T) {
+	// From 0.6: 66.7% -> 0.6, 33.3% -> 0.8
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedMarkov(0.6)
+		counts[next]++
+		if next != 0.6 && next != 0.8 {
+			t.Fatalf("Expected 0.6 or 0.8, got %f", next)
+		}
+	}
+
+	// 33.3% should go to 0.8
+	ratio := float64(counts[0.8]) / float64(samples)
+	if ratio < 0.25 || ratio > 0.42 {
+		t.Errorf("Expected ~33.3%% to transition to 0.8, got %.1f%%", ratio*100)
+	}
+}
+
+func TestNextSpeedMarkov_From0_8(t *testing.T) {
+	// From 0.8: 60% -> 0.6, 30% -> 0.8, 10% -> 1.0
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedMarkov(0.8)
+		counts[next]++
+		if next != 0.6 && next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.6, 0.8, or 1.0, got %f", next)
+		}
+	}
+
+	// 60% should go to 0.6
+	ratio := float64(counts[0.6]) / float64(samples)
+	if ratio < 0.50 || ratio > 0.70 {
+		t.Errorf("Expected ~60%% to transition to 0.6, got %.1f%%", ratio*100)
+	}
+}
+
+func TestNextSpeedMarkov_From1_0(t *testing.T) {
+	// From 1.0: 75% -> 0.8, 25% -> 1.0
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedMarkov(1.0)
+		counts[next]++
+		if next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.8 or 1.0, got %f", next)
+		}
+	}
+
+	// 75% should go to 0.8
+	ratio := float64(counts[0.8]) / float64(samples)
+	if ratio < 0.65 || ratio > 0.85 {
+		t.Errorf("Expected ~75%% to transition to 0.8, got %.1f%%", ratio*100)
 	}
 }
