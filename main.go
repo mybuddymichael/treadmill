@@ -45,15 +45,29 @@ const (
 type model struct {
 	width, height int
 	// BLE state
-	speed      float64
-	lastUpdate time.Time
-	connected  bool
-	err        error
-	msgChan    chan tea.Msg
+	speed       float64
+	targetSpeed float64
+	lastUpdate  time.Time
+	connected   bool
+	err         error
+	msgChan     chan tea.Msg
+	controlChar *bluetooth.DeviceCharacteristic
+}
+
+// TickMsg is sent every 10 seconds to toggle speed.
+type TickMsg time.Time
+
+// tickEvery returns a command that fires TickMsg every 10 seconds.
+func tickEvery() tea.Cmd {
+	return tea.Every(10*time.Second, func(t time.Time) tea.Msg {
+		return TickMsg(t)
+	})
 }
 
 // BLEConnectedMsg is a message indicating the BLE device is connected.
-type BLEConnectedMsg struct{}
+type BLEConnectedMsg struct {
+	ControlChar *bluetooth.DeviceCharacteristic
+}
 
 type BLEStatusMsg struct {
 	Speed     float64
@@ -86,6 +100,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case BLEConnectedMsg:
 		m.connected = true
 		m.err = nil
+		m.controlChar = msg.ControlChar
+		cmds = append(cmds, tickEvery())
 	case BLEStatusMsg:
 		m.speed = msg.Speed
 		m.lastUpdate = msg.Timestamp
@@ -96,6 +112,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.connected = false
 	case tea.KeyMsg:
 		cmds = append(cmds, tea.Quit)
+	case TickMsg:
+		if m.targetSpeed >= 0.75 && m.targetSpeed <= 0.85 {
+			m.targetSpeed = 0.6
+		} else {
+			m.targetSpeed = 0.8
+		}
+		if m.controlChar != nil {
+			if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
+				m.err = fmt.Errorf("speed write failed: %w", err)
+			}
+		}
+		cmds = append(cmds, tickEvery())
 	}
 	return m, tea.Batch(cmds...)
 }

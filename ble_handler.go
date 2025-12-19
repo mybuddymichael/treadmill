@@ -30,6 +30,14 @@ func connectDevice(addrStr string) (*bluetooth.Device, error) {
 	return device, nil
 }
 
+// encodeSpeedCommand converts mph to FTMS speed command bytes.
+// Returns [0x02, low_byte, high_byte] where speed is in 0.01 km/h units.
+func encodeSpeedCommand(mph float64) []byte {
+	kmh := mph * 1.60934
+	value := int(kmh * 100)
+	return []byte{0x02, byte(value & 0xFF), byte(value >> 8)}
+}
+
 // decodeTreadmillSpeed decodes 2-byte FTMS speed to mph.
 // Input: 2-byte speed value [low_byte, high_byte] in 0.01 km/h units (little-endian).
 // Output: Speed in mph, or error if invalid format.
@@ -131,21 +139,32 @@ func InitBLEConnection(msgChan chan tea.Msg) tea.Cmd {
 			return BLEErrorMsg{Err: fmt.Errorf("FTMS service not found")}
 		}
 
-		// Find treadmill data characteristic
+		// Find treadmill data and control characteristics
 		chars, err := ftmsService.DiscoverCharacteristics(nil)
 		if err != nil {
 			return BLEErrorMsg{Err: fmt.Errorf("discover characteristics: %w", err)}
 		}
 
 		var dataChar *bluetooth.DeviceCharacteristic
+		var controlChar *bluetooth.DeviceCharacteristic
 		for i := range chars {
-			if chars[i].UUID().String() == ftmsTreadmillDataUUID {
+			switch chars[i].UUID().String() {
+			case ftmsTreadmillDataUUID:
 				dataChar = &chars[i]
-				break
+			case ftmsControlUUID:
+				controlChar = &chars[i]
 			}
 		}
 		if dataChar == nil {
 			return BLEErrorMsg{Err: fmt.Errorf("treadmill data characteristic not found")}
+		}
+		if controlChar == nil {
+			return BLEErrorMsg{Err: fmt.Errorf("control characteristic not found")}
+		}
+
+		// Request control before subscribing (FTMS requires Write with response)
+		if _, err := controlChar.Write([]byte{0x00}); err != nil {
+			return BLEErrorMsg{Err: fmt.Errorf("request control: %w", err)}
 		}
 
 		// Subscribe to notifications
@@ -153,6 +172,6 @@ func InitBLEConnection(msgChan chan tea.Msg) tea.Cmd {
 			return BLEErrorMsg{Err: fmt.Errorf("subscribe to notifications: %w", err)}
 		}
 
-		return BLEConnectedMsg{}
+		return BLEConnectedMsg{ControlChar: controlChar}
 	}
 }

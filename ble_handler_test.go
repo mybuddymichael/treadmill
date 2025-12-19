@@ -1,12 +1,43 @@
 package main
 
 import (
+	"bytes"
 	"math"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func TestEncodeSpeedCommand_0_6mph(t *testing.T) {
+	cmd := encodeSpeedCommand(0.6)
+	expected := []byte{0x02, 0x60, 0x00}
+	if !bytes.Equal(cmd, expected) {
+		t.Errorf("Expected %v, got %v", expected, cmd)
+	}
+}
+
+func TestEncodeSpeedCommand_0_8mph(t *testing.T) {
+	cmd := encodeSpeedCommand(0.8)
+	expected := []byte{0x02, 0x80, 0x00}
+	if !bytes.Equal(cmd, expected) {
+		t.Errorf("Expected %v, got %v", expected, cmd)
+	}
+}
+
+func TestEncodeSpeedCommand_RoundTrip(t *testing.T) {
+	testCases := []float64{0.5, 0.6, 0.8, 1.0}
+	for _, mph := range testCases {
+		cmd := encodeSpeedCommand(mph)
+		decoded, err := decodeTreadmillSpeed(cmd[1:])
+		if err != nil {
+			t.Fatalf("Failed to decode: %v", err)
+		}
+		if math.Abs(decoded-mph) > 0.02 {
+			t.Errorf("Round-trip for %.2f mph: got %.2f", mph, decoded)
+		}
+	}
+}
 
 func TestDecodeTreadmillSpeed_1mph(t *testing.T) {
 	// 160 in decimal = 0x00a0 little-endian = 0xa0, 0x00

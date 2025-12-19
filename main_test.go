@@ -216,3 +216,62 @@ func TestModelUpdate_WindowSizeMsg(t *testing.T) {
 		t.Error("Expected width=80, height=24 after WindowSizeMsg")
 	}
 }
+
+func TestTickEvery_ReturnsCommand(t *testing.T) {
+	cmd := tickEvery()
+	if cmd == nil {
+		t.Fatal("Expected non-nil command from tickEvery()")
+	}
+}
+
+func TestModelUpdate_TickMsg_TogglesSpeedDown(t *testing.T) {
+	m := model{
+		speed:       0.8,
+		targetSpeed: 0.8,
+		connected:   true,
+		msgChan:     make(chan tea.Msg, 10),
+	}
+
+	result, cmd := m.Update(TickMsg(time.Now()))
+	updated := result.(model)
+
+	if updated.targetSpeed != 0.6 {
+		t.Errorf("Expected targetSpeed 0.6, got %f", updated.targetSpeed)
+	}
+	if cmd == nil {
+		t.Fatal("Expected tickEvery command to be returned")
+	}
+}
+
+func TestModelUpdate_TickMsg_TogglesSpeedUp(t *testing.T) {
+	m := model{
+		speed:       0.6,
+		targetSpeed: 0.6,
+		connected:   true,
+		msgChan:     make(chan tea.Msg, 10),
+	}
+
+	result, cmd := m.Update(TickMsg(time.Now()))
+	updated := result.(model)
+
+	if updated.targetSpeed != 0.8 {
+		t.Errorf("Expected targetSpeed 0.8, got %f", updated.targetSpeed)
+	}
+	if cmd == nil {
+		t.Fatal("Expected tickEvery command to be returned")
+	}
+}
+
+func TestModelUpdate_BLEConnectedMsg_StartsTickAndStoresControlChar(t *testing.T) {
+	m := model{msgChan: make(chan tea.Msg, 10)}
+
+	result, cmd := m.Update(BLEConnectedMsg{ControlChar: nil})
+	updated := result.(model)
+
+	if !updated.connected {
+		t.Error("Expected connected=true after BLEConnectedMsg")
+	}
+	if cmd == nil {
+		t.Fatal("Expected command to be returned (tickEvery)")
+	}
+}
