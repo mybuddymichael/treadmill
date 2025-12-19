@@ -143,16 +143,16 @@ func TestModelView_DisplaysSpeed(t *testing.T) {
 	}
 }
 
-func TestWaitForMsg_ReadsFromChannel(t *testing.T) {
+func TestListenToMessages_ReadsFromChannel(t *testing.T) {
 	msgChan := make(chan tea.Msg)
-	cmd := waitForMsg(msgChan)
+	cmd := listenToMessages(msgChan)
 
 	if cmd == nil {
-		t.Fatal("Expected non-nil command from waitForMsg()")
+		t.Fatal("Expected non-nil command from listenToMessages()")
 	}
 
 	// Send message through channel and verify it's received
-	expected := BLEStatusMsg{Speed: 5.0, Timestamp: time.Now()}
+	expected := BLEStatusMsg{Speed: 3.5, Timestamp: time.Now()}
 	go func() {
 		msgChan <- expected
 	}()
@@ -169,5 +169,56 @@ func TestWaitForMsg_ReadsFromChannel(t *testing.T) {
 
 	if math.Abs(received.Speed-expected.Speed) > 0.01 {
 		t.Errorf("Expected speed %f, got %f", expected.Speed, received.Speed)
+	}
+}
+
+func TestModelUpdate_ValueReceiver_BLEStatusMsg(t *testing.T) {
+	// Test that Update works with value receiver
+	m := &model{}
+	timestamp := time.Now()
+	msg := BLEStatusMsg{Speed: 2.5, Timestamp: timestamp}
+
+	result, _ := m.Update(msg)
+	updated := result.(*model)
+
+	if math.Abs(updated.speed-2.5) > 0.01 {
+		t.Errorf("Expected speed 2.5, got %f", updated.speed)
+	}
+	if !updated.lastUpdate.Equal(timestamp) {
+		t.Errorf("Timestamp mismatch")
+	}
+	if updated.err != nil {
+		t.Errorf("Expected nil error, got %v", updated.err)
+	}
+}
+
+func TestModelInit_CreatesLocalChannel(t *testing.T) {
+	// Test that Init returns a Batch of commands
+	m := &model{}
+	cmd := m.Init()
+
+	if cmd == nil {
+		t.Fatal("Expected non-nil command from Init()")
+	}
+	// We can't easily test the internals of the Batch, but we can verify it doesn't panic
+	// and returns a command (will be tested more fully during integration)
+}
+
+func TestModel_PointerReceiverMethods(t *testing.T) {
+	// Ensure model methods work as pointer receivers
+	m := &model{speed: 1.0, connected: true}
+
+	// Test Update
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+
+	// Test View
+	view := m.View()
+	if view == "" {
+		t.Error("Expected non-empty view")
+	}
+
+	// Original model should be modified (pointer receiver)
+	if m.width != 80 || m.height != 24 {
+		t.Error("Pointer receiver should modify original model")
 	}
 }

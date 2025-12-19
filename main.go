@@ -39,6 +39,7 @@ const (
 	ftmsServiceUUID       = "00001826-0000-1000-8000-00805f9b34fb"
 	ftmsControlUUID       = "00002ad9-0000-1000-8000-00805f9b34fb"
 	ftmsTreadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
+	treadmillAddress      = "12345678-1234-1234-1234-1234567890AB"
 )
 
 type model struct {
@@ -48,9 +49,10 @@ type model struct {
 	lastUpdate time.Time
 	connected  bool
 	err        error
+	msgChan    chan tea.Msg
 }
 
-// BLE message types
+// BLEConnectedMsg is a message indicating the BLE device is connected.
 type BLEConnectedMsg struct{}
 
 type BLEStatusMsg struct {
@@ -62,11 +64,21 @@ type BLEErrorMsg struct {
 	Err error
 }
 
-func (m model) Init() tea.Cmd {
-	return nil
+// listenToMessages returns a command that blocks reading from msgChan and returns the message.
+// This command runs in a goroutine managed by Bubble Tea and continuously listens for messages
+// from the BLE subscription to forward them to the update loop.
+func listenToMessages(msgChan chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		return <-msgChan
+	}
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *model) Init() tea.Cmd {
+	m.msgChan = make(chan tea.Msg, 10)
+	return tea.Batch(InitBLEConnection(m.msgChan), listenToMessages(m.msgChan))
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -79,6 +91,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.speed = msg.Speed
 		m.lastUpdate = msg.Timestamp
 		m.err = nil
+		cmds = append(cmds, listenToMessages(m.msgChan))
 	case BLEErrorMsg:
 		m.err = msg.Err
 		m.connected = false
@@ -88,7 +101,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-func (m model) View() string {
+func (m *model) View() string {
 	var status string
 	switch {
 	case m.err != nil:
@@ -108,12 +121,19 @@ func (m model) View() string {
 }
 
 func main() {
-	p := tea.NewProgram(model{})
+	// Enable BLE stack and scan first
+	if err := adapter.Enable(); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to enable BLE: %v\n", err)
+		return
+	}
+
+	p := tea.NewProgram(&model{})
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v", err)
 	}
 }
 
+// nolint: unused
 func run() error {
 	if err := adapter.Enable(); err != nil {
 		return fmt.Errorf("enable BLE stack: %w", err)
@@ -130,6 +150,7 @@ func run() error {
 	return fmt.Errorf("usage: tread [ADDRESS]")
 }
 
+// nolint: unused
 func scanDevices() error {
 	fmt.Println("Scanning for BLE devices...")
 
@@ -165,21 +186,7 @@ func scanDevices() error {
 	return nil
 }
 
-func connectDevice(addrStr string) (*bluetooth.Device, error) {
-	// Parse address (UUID on macOS)
-	var addr bluetooth.Address
-	addr.Set(addrStr)
-
-	// Connect to device
-	fmt.Println("Connecting...")
-	device, err := connector.Connect(addr, bluetooth.ConnectionParams{})
-	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
-	}
-
-	return device, nil
-}
-
+// nolint: unused
 func connectAndHandshake(addrStr string) error {
 	fmt.Printf("Connecting to %s...\n", addrStr)
 
