@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"tinygo.org/x/bluetooth"
 )
 
@@ -89,12 +90,12 @@ func TestConnectDevice_ReturnsError(t *testing.T) {
 }
 
 func TestModelUpdate_BLEStatusMsg(t *testing.T) {
-	m := model{}
+	m := &model{}
 	timestamp := time.Now()
 	msg := BLEStatusMsg{Speed: 1.2, Timestamp: timestamp}
 
 	result, _ := m.Update(msg)
-	updated := result.(model)
+	updated := result.(*model)
 
 	if math.Abs(updated.speed-1.2) > 0.01 {
 		t.Errorf("Expected speed 1.2, got %f", updated.speed)
@@ -108,12 +109,12 @@ func TestModelUpdate_BLEStatusMsg(t *testing.T) {
 }
 
 func TestModelUpdate_BLEErrorMsg(t *testing.T) {
-	m := model{connected: true}
+	m := &model{connected: true}
 	testErr := fmt.Errorf("connection lost")
 	msg := BLEErrorMsg{Err: testErr}
 
 	result, _ := m.Update(msg)
-	updated := result.(model)
+	updated := result.(*model)
 
 	if updated.err == nil {
 		t.Fatal("Expected error to be set")
@@ -127,7 +128,7 @@ func TestModelUpdate_BLEErrorMsg(t *testing.T) {
 }
 
 func TestModelView_DisplaysSpeed(t *testing.T) {
-	m := model{
+	m := &model{
 		connected: true,
 		speed:     1.5,
 	}
@@ -139,5 +140,34 @@ func TestModelView_DisplaysSpeed(t *testing.T) {
 	}
 	if !strings.Contains(view, "mph") {
 		t.Errorf("Expected view to contain 'mph', got: %s", view)
+	}
+}
+
+func TestWaitForMsg_ReadsFromChannel(t *testing.T) {
+	msgChan := make(chan tea.Msg)
+	cmd := waitForMsg(msgChan)
+
+	if cmd == nil {
+		t.Fatal("Expected non-nil command from waitForMsg()")
+	}
+
+	// Send message through channel and verify it's received
+	expected := BLEStatusMsg{Speed: 5.0, Timestamp: time.Now()}
+	go func() {
+		msgChan <- expected
+	}()
+
+	msg := cmd()
+	if msg == nil {
+		t.Fatal("Expected message from command, got nil")
+	}
+
+	received, ok := msg.(BLEStatusMsg)
+	if !ok {
+		t.Fatalf("Expected BLEStatusMsg, got %T", msg)
+	}
+
+	if math.Abs(received.Speed-expected.Speed) > 0.01 {
+		t.Errorf("Expected speed %f, got %f", expected.Speed, received.Speed)
 	}
 }

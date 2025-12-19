@@ -9,6 +9,8 @@ import (
 )
 
 func TestDecodeTreadmillSpeed_1mph(t *testing.T) {
+	// 160 in decimal = 0x00a0 little-endian = 0xa0, 0x00
+	// 160 * 0.01 km/h = 1.6 km/h = 0.994 mph (≈ 1.0 mph)
 	data := []byte{0xa0, 0x00}
 	mph, err := decodeTreadmillSpeed(data)
 	if err != nil {
@@ -58,6 +60,22 @@ func (m *mockCharacteristic) EnableNotifications(callback func([]byte)) error {
 	return nil
 }
 
+func TestDecodeFTMSPayload_ExtractsSpeed(t *testing.T) {
+	// Real FTMS payload from device: [0x84, 0x4, 0x80, 0x0, ...]
+	// Speed is at bytes[2:4] = [0x80, 0x00]
+	// 0x80 | (0x00 << 8) = 128 decimal
+	// 128 * 0.01 km/h = 1.28 km/h = 0.80 mph
+	payload := []byte{0x84, 0x4, 0x80, 0x0, 0x7d, 0xc, 0x0, 0x17, 0x1, 0xff, 0xff, 0xff, 0x70, 0x21}
+	mph, err := decodeFTMSPayload(payload)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	expectedMPH := 0.80
+	if math.Abs(mph-expectedMPH) > 0.01 {
+		t.Errorf("Expected ~%.2f mph, got %f", expectedMPH, mph)
+	}
+}
+
 func TestSubscribeToNotifications_WritesToChannel(t *testing.T) {
 	mock := &mockCharacteristic{}
 	msgChan := make(chan tea.Msg, 1)
@@ -67,8 +85,8 @@ func TestSubscribeToNotifications_WritesToChannel(t *testing.T) {
 		t.Fatalf("subscribeToNotifications failed: %v", err)
 	}
 
-	// Simulate notification with 1mph data (FTMS format: [flags, speed_low, speed_high])
-	testData := []byte{0x00, 0xa0, 0x00}
+	// Simulate notification with real FTMS payload
+	testData := []byte{0x84, 0x4, 0x80, 0x0, 0x7d, 0xc, 0x0, 0x17, 0x1, 0xff, 0xff, 0xff, 0x70, 0x21}
 	mock.notifyCallback(testData)
 
 	// Read message from channel
@@ -78,8 +96,9 @@ func TestSubscribeToNotifications_WritesToChannel(t *testing.T) {
 		if !ok {
 			t.Fatalf("Expected BLEStatusMsg, got %T", msg)
 		}
-		if math.Abs(bleMsg.Speed-1.0) > 0.01 {
-			t.Errorf("Expected ~1.0 mph, got %f", bleMsg.Speed)
+		expectedMPH := 0.80
+		if math.Abs(bleMsg.Speed-expectedMPH) > 0.01 {
+			t.Errorf("Expected ~%.2f mph, got %f", expectedMPH, bleMsg.Speed)
 		}
 		if bleMsg.Timestamp.IsZero() {
 			t.Error("Expected timestamp to be set")
@@ -108,5 +127,52 @@ func TestSubscribeToNotifications_InvalidData(t *testing.T) {
 		t.Fatalf("Expected no message, got %v", msg)
 	case <-time.After(50 * time.Millisecond):
 		// Expected - no message sent
+	}
+}
+
+func TestInitBLEConnection_ReturnsCommand(t *testing.T) {
+	msgChan := make(chan tea.Msg, 10)
+	cmd := InitBLEConnection(msgChan)
+
+	if cmd == nil {
+		t.Fatal("Expected non-nil command from InitBLEConnection()")
+	}
+}
+
+func TestSubscribeToNotifications_RapidSpeedChanges(t *testing.T) {
+	mock := &mockCharacteristic{}
+	msgChan := make(chan tea.Msg, 10)
+
+	err := subscribeToNotifications(mock, msgChan)
+	if err != nil {
+		t.Fatalf("subscribeToNotifications failed: %v", err)
+	}
+
+	// Simulate rapid speed changes
+	speeds := [][]byte{
+		{0xa0, 0x00}, // ~1.0 mph
+		{0x50, 0x00}, // ~0.5 mph
+		{0x80, 0x0},  // ~0.8 mph
+	}
+
+	ftmsPayload := func(speedBytes []byte) []byte {
+		return append([]byte{0x84, 0x04}, append(speedBytes, 0x7d, 0x0c, 0x00, 0x17, 0x01, 0xff, 0xff, 0xff, 0x70, 0x21)...)
+	}
+
+	for i, speedBytes := range speeds {
+		mock.notifyCallback(ftmsPayload(speedBytes))
+
+		select {
+		case msg := <-msgChan:
+			bleMsg, ok := msg.(BLEStatusMsg)
+			if !ok {
+				t.Fatalf("Message %d: expected BLEStatusMsg, got %T", i, msg)
+			}
+			if bleMsg.Speed < 0 || bleMsg.Speed > 2 {
+				t.Errorf("Message %d: speed out of expected range: %f", i, bleMsg.Speed)
+			}
+		case <-time.After(100 * time.Millisecond):
+			t.Fatalf("Message %d: timeout waiting for message", i)
+		}
 	}
 }
