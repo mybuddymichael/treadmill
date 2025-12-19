@@ -73,12 +73,11 @@ func listenToMessages(msgChan chan tea.Msg) tea.Cmd {
 	}
 }
 
-func (m *model) Init() tea.Cmd {
-	m.msgChan = make(chan tea.Msg, 10)
+func (m model) Init() tea.Cmd {
 	return tea.Batch(InitBLEConnection(m.msgChan), listenToMessages(m.msgChan))
 }
 
-func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -101,7 +100,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-func (m *model) View() string {
+func (m model) View() string {
 	var status string
 	switch {
 	case m.err != nil:
@@ -127,7 +126,7 @@ func main() {
 		return
 	}
 
-	p := tea.NewProgram(&model{})
+	p := tea.NewProgram(model{msgChan: make(chan tea.Msg, 10)})
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v", err)
 	}

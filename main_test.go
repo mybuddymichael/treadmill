@@ -90,12 +90,12 @@ func TestConnectDevice_ReturnsError(t *testing.T) {
 }
 
 func TestModelUpdate_BLEStatusMsg(t *testing.T) {
-	m := &model{}
+	m := model{msgChan: make(chan tea.Msg, 10)}
 	timestamp := time.Now()
 	msg := BLEStatusMsg{Speed: 1.2, Timestamp: timestamp}
 
 	result, _ := m.Update(msg)
-	updated := result.(*model)
+	updated := result.(model)
 
 	if math.Abs(updated.speed-1.2) > 0.01 {
 		t.Errorf("Expected speed 1.2, got %f", updated.speed)
@@ -109,12 +109,12 @@ func TestModelUpdate_BLEStatusMsg(t *testing.T) {
 }
 
 func TestModelUpdate_BLEErrorMsg(t *testing.T) {
-	m := &model{connected: true}
+	m := model{connected: true, msgChan: make(chan tea.Msg, 10)}
 	testErr := fmt.Errorf("connection lost")
 	msg := BLEErrorMsg{Err: testErr}
 
 	result, _ := m.Update(msg)
-	updated := result.(*model)
+	updated := result.(model)
 
 	if updated.err == nil {
 		t.Fatal("Expected error to be set")
@@ -128,9 +128,10 @@ func TestModelUpdate_BLEErrorMsg(t *testing.T) {
 }
 
 func TestModelView_DisplaysSpeed(t *testing.T) {
-	m := &model{
+	m := model{
 		connected: true,
 		speed:     1.5,
+		msgChan:   make(chan tea.Msg, 10),
 	}
 
 	view := m.View()
@@ -173,13 +174,12 @@ func TestListenToMessages_ReadsFromChannel(t *testing.T) {
 }
 
 func TestModelUpdate_ValueReceiver_BLEStatusMsg(t *testing.T) {
-	// Test that Update works with value receiver
-	m := &model{}
+	m := model{msgChan: make(chan tea.Msg, 10)}
 	timestamp := time.Now()
 	msg := BLEStatusMsg{Speed: 2.5, Timestamp: timestamp}
 
 	result, _ := m.Update(msg)
-	updated := result.(*model)
+	updated := result.(model)
 
 	if math.Abs(updated.speed-2.5) > 0.01 {
 		t.Errorf("Expected speed 2.5, got %f", updated.speed)
@@ -192,33 +192,27 @@ func TestModelUpdate_ValueReceiver_BLEStatusMsg(t *testing.T) {
 	}
 }
 
-func TestModelInit_CreatesLocalChannel(t *testing.T) {
-	// Test that Init returns a Batch of commands
-	m := &model{}
+func TestModelInit_ReturnsCommand(t *testing.T) {
+	m := model{msgChan: make(chan tea.Msg, 10)}
 	cmd := m.Init()
 
 	if cmd == nil {
 		t.Fatal("Expected non-nil command from Init()")
 	}
-	// We can't easily test the internals of the Batch, but we can verify it doesn't panic
-	// and returns a command (will be tested more fully during integration)
 }
 
-func TestModel_PointerReceiverMethods(t *testing.T) {
-	// Ensure model methods work as pointer receivers
-	m := &model{speed: 1.0, connected: true}
+func TestModelUpdate_WindowSizeMsg(t *testing.T) {
+	m := model{speed: 1.0, connected: true, msgChan: make(chan tea.Msg, 10)}
 
-	// Test Update
-	_, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	updated := result.(model)
 
-	// Test View
-	view := m.View()
+	view := updated.View()
 	if view == "" {
 		t.Error("Expected non-empty view")
 	}
 
-	// Original model should be modified (pointer receiver)
-	if m.width != 80 || m.height != 24 {
-		t.Error("Pointer receiver should modify original model")
+	if updated.width != 80 || updated.height != 24 {
+		t.Error("Expected width=80, height=24 after WindowSizeMsg")
 	}
 }
