@@ -36,8 +36,9 @@ var (
 )
 
 const (
-	ftmsServiceUUID = "00001826-0000-1000-8000-00805f9b34fb"
-	ftmsControlUUID = "00002ad9-0000-1000-8000-00805f9b34fb"
+	ftmsServiceUUID       = "00001826-0000-1000-8000-00805f9b34fb"
+	ftmsControlUUID       = "00002ad9-0000-1000-8000-00805f9b34fb"
+	ftmsTreadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
 )
 
 type model struct {
