@@ -143,7 +143,7 @@ async def inspect_device(address):
 
 
 async def monitor_device(address):
-    """Monitor FTMS notifications from treadmill."""
+    """Monitor all notifications from device."""
     print(f"Connecting to {address}...\n")
 
     # Track notification counts
@@ -160,6 +160,11 @@ async def monitor_device(address):
             char_name = "TREADMILL_DATA"
         elif char_uuid == TREADMILL_STATUS_UUID:
             char_name = "STATUS"
+        elif char_uuid == "00001101-0000-1000-8000-00805f9b34fb":
+            try:
+                char_name = data.decode('ascii', errors='ignore').strip()
+            except:
+                char_name = "SERIAL_RX"
         else:
             char_name = char_uuid
 
@@ -174,39 +179,17 @@ async def monitor_device(address):
         async with BleakClient(address) as client:
             print(f"Connected: {client.is_connected}\n")
 
-            # Find FTMS service
-            ftms_service = None
-            for service in client.services:
-                if service.uuid.lower() == FTMS_UUID:
-                    ftms_service = service
-                    break
-
-            if not ftms_service:
-                print("ERROR: FTMS service not found!")
-                return
-
-            # Start notifications on FTMS characteristics
-            chars_to_monitor = [TREADMILL_DATA_UUID, TREADMILL_STATUS_UUID]
+            # Start notifications on all characteristics that support it
             monitored = []
-
-            for char_uuid in chars_to_monitor:
-                try:
-                    char = None
-                    for c in ftms_service.characteristics:
-                        if c.uuid.lower() == char_uuid:
-                            char = c
-                            break
-
-                    if char and "notify" in char.properties:
-                        await client.start_notify(char, notification_handler)
-                        print(f"✓ Monitoring {char_uuid}")
-                        monitored.append(char)
-                    elif char:
-                        print(f"✗ {char_uuid} does not support notifications")
-                    else:
-                        print(f"✗ {char_uuid} not found")
-                except Exception as e:
-                    print(f"✗ Could not monitor {char_uuid}: {e}")
+            for service in client.services:
+                for char in service.characteristics:
+                    if "notify" in char.properties or "indicate" in char.properties:
+                        try:
+                            await client.start_notify(char, notification_handler)
+                            print(f"✓ Monitoring {char.uuid}")
+                            monitored.append(char)
+                        except Exception as e:
+                            print(f"✗ Could not monitor {char.uuid}: {e}")
 
             if not monitored:
                 print("\nNo characteristics to monitor!")
