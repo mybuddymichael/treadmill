@@ -606,6 +606,7 @@ func TestModelUpdate_IntensityChange_ClampsSpeed_0_6_To_Level5(t *testing.T) {
 	m := model{
 		intensityLevel: 1,
 		targetSpeed:    0.6,
+		speed:          0.6,
 		connected:      true,
 		msgChan:        make(chan tea.Msg, 10),
 	}
@@ -628,6 +629,7 @@ func TestModelUpdate_IntensityChange_ClampsSpeed_1_0_To_Level1(t *testing.T) {
 	m := model{
 		intensityLevel: 5,
 		targetSpeed:    1.0,
+		speed:          1.0,
 		connected:      true,
 		msgChan:        make(chan tea.Msg, 10),
 	}
@@ -664,6 +666,7 @@ func TestModelUpdate_IntensityChange_KeepsValidSpeed(t *testing.T) {
 			m := model{
 				intensityLevel: tt.startLevel,
 				targetSpeed:    tt.startSpeed,
+				speed:          tt.startSpeed,
 				connected:      true,
 				msgChan:        make(chan tea.Msg, 10),
 			}
@@ -685,5 +688,66 @@ func TestModelUpdate_IntensityChange_KeepsValidSpeed(t *testing.T) {
 				t.Errorf("Expected targetSpeed %f, got %f", tt.expectedSpeed, final.targetSpeed)
 			}
 		})
+	}
+}
+
+func TestGetDistributionText(t *testing.T) {
+	tests := []struct {
+		level    int
+		expected string
+	}{
+		{1, "0.6mph: 80% | 0.8mph: 20%"},
+		{2, "0.6mph: 50% | 0.8mph: 30% | 1.0mph: 20%"},
+		{3, "0.6mph: 25% | 0.8mph: 50% | 1.0mph: 25%"},
+		{4, "0.6mph: 20% | 0.8mph: 30% | 1.0mph: 50%"},
+		{5, "0.8mph: 20% | 1.0mph: 80%"},
+		{0, "0.6mph: 80% | 0.8mph: 20%"},  // default case
+		{99, "0.6mph: 80% | 0.8mph: 20%"}, // default case
+	}
+
+	for _, tt := range tests {
+		got := getDistributionText(tt.level)
+		if got != tt.expected {
+			t.Errorf("getDistributionText(%d) = %q, want %q", tt.level, got, tt.expected)
+		}
+	}
+}
+
+func TestModelView_DisplaysDistribution(t *testing.T) {
+	m := model{
+		connected:       true,
+		speed:           0.8,
+		intensityLevel:  3,
+		nextSpeedChange: time.Now().Add(2 * time.Minute),
+		msgChan:         make(chan tea.Msg, 10),
+	}
+
+	view := m.View()
+
+	expected := "0.6mph: 25% | 0.8mph: 50% | 1.0mph: 25%"
+	if !strings.Contains(view, expected) {
+		t.Errorf("Expected view to contain distribution %q, got: %s", expected, view)
+	}
+}
+
+func TestModelUpdate_IntensityChange_UsesActualSpeed_NotTargetSpeed(t *testing.T) {
+	// Simulates: targetSpeed is 0.8 (from initialization), but actual speed is 0.6
+	// When increasing intensity from 1->2, should preserve actual speed (0.6), not targetSpeed (0.8)
+	m := model{
+		intensityLevel: 1,
+		targetSpeed:    0.8, // stale target
+		speed:          0.6, // actual current speed
+		connected:      true,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	updated := result.(model)
+
+	if updated.intensityLevel != 2 {
+		t.Errorf("Expected intensity 2, got %d", updated.intensityLevel)
+	}
+	if math.Abs(updated.targetSpeed-0.6) > 0.01 {
+		t.Errorf("Expected targetSpeed to be 0.6 (from actual speed), got %f", updated.targetSpeed)
 	}
 }

@@ -267,7 +267,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyLeft:
 			if m.intensityLevel > 1 {
 				m.intensityLevel--
-				m.targetSpeed = clampSpeedForIntensity(m.targetSpeed, m.intensityLevel)
+				m.targetSpeed = clampSpeedForIntensity(m.speed, m.intensityLevel)
 				if m.controlChar != nil {
 					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
 						m.err = fmt.Errorf("speed write failed: %w", err)
@@ -277,7 +277,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyRight:
 			if m.intensityLevel < 5 {
 				m.intensityLevel++
-				m.targetSpeed = clampSpeedForIntensity(m.targetSpeed, m.intensityLevel)
+				m.targetSpeed = clampSpeedForIntensity(m.speed, m.intensityLevel)
 				if m.controlChar != nil {
 					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
 						m.err = fmt.Errorf("speed write failed: %w", err)
@@ -305,6 +305,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// getDistributionText returns the speed distribution for the given intensity level.
+func getDistributionText(level int) string {
+	switch level {
+	case 1:
+		return "0.6mph: 80% | 0.8mph: 20%"
+	case 2:
+		return "0.6mph: 50% | 0.8mph: 30% | 1.0mph: 20%"
+	case 3:
+		return "0.6mph: 25% | 0.8mph: 50% | 1.0mph: 25%"
+	case 4:
+		return "0.6mph: 20% | 0.8mph: 30% | 1.0mph: 50%"
+	case 5:
+		return "0.8mph: 20% | 1.0mph: 80%"
+	default:
+		return "0.6mph: 80% | 0.8mph: 20%"
+	}
+}
+
 func (m model) View() string {
 	var status string
 	switch {
@@ -316,9 +334,13 @@ func (m model) View() string {
 		remaining := max(time.Until(m.nextSpeedChange), 0)
 		mins := int(remaining.Minutes())
 		secs := int(remaining.Seconds()) % 60
-		status = lipgloss.NewStyle().
+		mainLine := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("2")).
 			Render(fmt.Sprintf("Speed: %.1f mph | Intensity: %d/5 | Next: %02d:%02d", m.speed, m.intensityLevel, mins, secs))
+		distLine := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("8")).
+			Render(getDistributionText(m.intensityLevel))
+		status = mainLine + "\n" + distLine
 	default:
 		status = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("3")).
