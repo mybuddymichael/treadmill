@@ -55,12 +55,14 @@ type model struct {
 	msgChan         chan tea.Msg
 	controlChar     *bluetooth.DeviceCharacteristic
 	nextSpeedChange time.Time
+	intensityLevel  int
 }
 
 func newModel() model {
 	return model{
-		msgChan:     make(chan tea.Msg, 10),
-		targetSpeed: 0.8,
+		msgChan:        make(chan tea.Msg, 10),
+		targetSpeed:    0.8,
+		intensityLevel: 1,
 	}
 }
 
@@ -129,6 +131,104 @@ func nextSpeedMarkov(current float64) float64 {
 	return 1.0
 }
 
+// nextSpeedLevel1 returns next speed for intensity level 1.
+// 80% -> 0.6mph, 20% -> 0.8mph
+func nextSpeedLevel1(_ float64) float64 {
+	// nolint: gosec
+	r := rand.Float64()
+	if r < 0.80 {
+		return 0.6
+	}
+	return 0.8
+}
+
+// nextSpeedLevel2 returns next speed for intensity level 2.
+// 50% -> 0.6mph, 30% -> 0.8mph, 20% -> 1.0mph
+func nextSpeedLevel2(_ float64) float64 {
+	// nolint: gosec
+	r := rand.Float64()
+	if r < 0.50 {
+		return 0.6
+	}
+	if r < 0.80 {
+		return 0.8
+	}
+	return 1.0
+}
+
+// nextSpeedLevel3 returns next speed for intensity level 3.
+// 25% -> 0.6mph, 50% -> 0.8mph, 25% -> 1.0mph
+func nextSpeedLevel3(_ float64) float64 {
+	// nolint: gosec
+	r := rand.Float64()
+	if r < 0.25 {
+		return 0.6
+	}
+	if r < 0.75 {
+		return 0.8
+	}
+	return 1.0
+}
+
+// nextSpeedLevel4 returns next speed for intensity level 4.
+// 20% -> 0.6mph, 30% -> 0.8mph, 50% -> 1.0mph
+func nextSpeedLevel4(_ float64) float64 {
+	// nolint: gosec
+	r := rand.Float64()
+	if r < 0.20 {
+		return 0.6
+	}
+	if r < 0.50 {
+		return 0.8
+	}
+	return 1.0
+}
+
+// nextSpeedLevel5 returns next speed for intensity level 5.
+// 20% -> 0.8mph, 80% -> 1.0mph
+func nextSpeedLevel5(_ float64) float64 {
+	// nolint: gosec
+	r := rand.Float64()
+	if r < 0.20 {
+		return 0.8
+	}
+	return 1.0
+}
+
+// nextSpeedByIntensity dispatches to the appropriate level function.
+func nextSpeedByIntensity(current float64, level int) float64 {
+	switch level {
+	case 1:
+		return nextSpeedLevel1(current)
+	case 2:
+		return nextSpeedLevel2(current)
+	case 3:
+		return nextSpeedLevel3(current)
+	case 4:
+		return nextSpeedLevel4(current)
+	case 5:
+		return nextSpeedLevel5(current)
+	default:
+		return nextSpeedLevel1(current)
+	}
+}
+
+// clampSpeedForIntensity adjusts speed to valid range for intensity level.
+// Only moves ±0.2 mph at a time.
+func clampSpeedForIntensity(current float64, level int) float64 {
+	// Level 1: {0.6, 0.8} - if at 1.0, clamp down to 0.8
+	if level == 1 && current == 1.0 {
+		return 0.8
+	}
+	// Level 5: {0.8, 1.0} - if at 0.6, clamp up to 0.8
+	if level == 5 && current == 0.6 {
+		return 0.8
+	}
+	// Levels 2-4: {0.6, 0.8, 1.0} - all speeds valid
+	// 0.8 is valid for all levels
+	return current
+}
+
 // listenToMessages returns a command that blocks reading from msgChan and returns the message.
 // This command runs in a goroutine managed by Bubble Tea and continuously listens for messages
 // from the BLE subscription to forward them to the update loop.
@@ -163,9 +263,34 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.Err
 		m.connected = false
 	case tea.KeyMsg:
-		cmds = append(cmds, tea.Quit)
+		switch msg.Type {
+		case tea.KeyLeft:
+			if m.intensityLevel > 1 {
+				m.intensityLevel--
+				m.targetSpeed = clampSpeedForIntensity(m.targetSpeed, m.intensityLevel)
+				if m.controlChar != nil {
+					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
+						m.err = fmt.Errorf("speed write failed: %w", err)
+					}
+				}
+			}
+		case tea.KeyRight:
+			if m.intensityLevel < 5 {
+				m.intensityLevel++
+				m.targetSpeed = clampSpeedForIntensity(m.targetSpeed, m.intensityLevel)
+				if m.controlChar != nil {
+					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
+						m.err = fmt.Errorf("speed write failed: %w", err)
+					}
+				}
+			}
+		case tea.KeyRunes:
+			if len(msg.Runes) > 0 && msg.Runes[0] == 'q' {
+				cmds = append(cmds, tea.Quit)
+			}
+		}
 	case TickMsg:
-		m.targetSpeed = nextSpeedMarkov(m.targetSpeed)
+		m.targetSpeed = nextSpeedByIntensity(m.targetSpeed, m.intensityLevel)
 		if m.controlChar != nil {
 			if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
 				m.err = fmt.Errorf("speed write failed: %w", err)
@@ -193,7 +318,7 @@ func (m model) View() string {
 		secs := int(remaining.Seconds()) % 60
 		status = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("2")).
-			Render(fmt.Sprintf("Speed: %.1f mph | Next: %02d:%02d", m.speed, mins, secs))
+			Render(fmt.Sprintf("Speed: %.1f mph | Intensity: %d/5 | Next: %02d:%02d", m.speed, m.intensityLevel, mins, secs))
 	default:
 		status = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("3")).

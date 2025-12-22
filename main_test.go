@@ -331,3 +331,359 @@ func TestNextSpeedMarkov_From1_0(t *testing.T) {
 		t.Errorf("Expected ~75%% to transition to 0.8, got %.1f%%", ratio*100)
 	}
 }
+
+func TestNextSpeedLevel1(t *testing.T) {
+	// Level 1: 80% 0.6mph, 20% 0.8mph
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedLevel1(0.6)
+		counts[next]++
+		if next != 0.6 && next != 0.8 {
+			t.Fatalf("Expected 0.6 or 0.8, got %f", next)
+		}
+	}
+
+	ratio := float64(counts[0.6]) / float64(samples)
+	if ratio < 0.70 || ratio > 0.90 {
+		t.Errorf("Expected ~80%% to be 0.6, got %.1f%%", ratio*100)
+	}
+}
+
+func TestNextSpeedLevel2(t *testing.T) {
+	// Level 2: 50% 0.6mph, 30% 0.8mph, 20% 1.0mph
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedLevel2(0.8)
+		counts[next]++
+		if next != 0.6 && next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.6, 0.8, or 1.0, got %f", next)
+		}
+	}
+
+	ratio0_6 := float64(counts[0.6]) / float64(samples)
+	if ratio0_6 < 0.40 || ratio0_6 > 0.60 {
+		t.Errorf("Expected ~50%% to be 0.6, got %.1f%%", ratio0_6*100)
+	}
+
+	ratio0_8 := float64(counts[0.8]) / float64(samples)
+	if ratio0_8 < 0.20 || ratio0_8 > 0.40 {
+		t.Errorf("Expected ~30%% to be 0.8, got %.1f%%", ratio0_8*100)
+	}
+}
+
+func TestNextSpeedLevel3(t *testing.T) {
+	// Level 3: 25% 0.6mph, 50% 0.8mph, 25% 1.0mph
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedLevel3(1.0)
+		counts[next]++
+		if next != 0.6 && next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.6, 0.8, or 1.0, got %f", next)
+		}
+	}
+
+	ratio0_8 := float64(counts[0.8]) / float64(samples)
+	if ratio0_8 < 0.40 || ratio0_8 > 0.60 {
+		t.Errorf("Expected ~50%% to be 0.8, got %.1f%%", ratio0_8*100)
+	}
+
+	ratio0_6 := float64(counts[0.6]) / float64(samples)
+	if ratio0_6 < 0.15 || ratio0_6 > 0.35 {
+		t.Errorf("Expected ~25%% to be 0.6, got %.1f%%", ratio0_6*100)
+	}
+
+	ratio1_0 := float64(counts[1.0]) / float64(samples)
+	if ratio1_0 < 0.15 || ratio1_0 > 0.35 {
+		t.Errorf("Expected ~25%% to be 1.0, got %.1f%%", ratio1_0*100)
+	}
+}
+
+func TestNextSpeedLevel4(t *testing.T) {
+	// Level 4: 20% 0.6mph, 30% 0.8mph, 50% 1.0mph
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedLevel4(0.6)
+		counts[next]++
+		if next != 0.6 && next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.6, 0.8, or 1.0, got %f", next)
+		}
+	}
+
+	ratio1_0 := float64(counts[1.0]) / float64(samples)
+	if ratio1_0 < 0.40 || ratio1_0 > 0.60 {
+		t.Errorf("Expected ~50%% to be 1.0, got %.1f%%", ratio1_0*100)
+	}
+
+	ratio0_8 := float64(counts[0.8]) / float64(samples)
+	if ratio0_8 < 0.20 || ratio0_8 > 0.40 {
+		t.Errorf("Expected ~30%% to be 0.8, got %.1f%%", ratio0_8*100)
+	}
+}
+
+func TestNextSpeedLevel5(t *testing.T) {
+	// Level 5: 20% 0.8mph, 80% 1.0mph
+	counts := make(map[float64]int)
+	samples := 1000
+
+	for range samples {
+		next := nextSpeedLevel5(1.0)
+		counts[next]++
+		if next != 0.8 && next != 1.0 {
+			t.Fatalf("Expected 0.8 or 1.0, got %f", next)
+		}
+	}
+
+	ratio := float64(counts[1.0]) / float64(samples)
+	if ratio < 0.70 || ratio > 0.90 {
+		t.Errorf("Expected ~80%% to be 1.0, got %.1f%%", ratio*100)
+	}
+}
+
+func TestNextSpeedByIntensity(t *testing.T) {
+	tests := []struct {
+		level    int
+		current  float64
+		expected []float64
+	}{
+		{1, 0.6, []float64{0.6, 0.8}},
+		{2, 0.8, []float64{0.6, 0.8, 1.0}},
+		{3, 1.0, []float64{0.6, 0.8, 1.0}},
+		{4, 0.6, []float64{0.6, 0.8, 1.0}},
+		{5, 1.0, []float64{0.8, 1.0}},
+	}
+
+	for _, tt := range tests {
+		next := nextSpeedByIntensity(tt.current, tt.level)
+		valid := false
+		for _, exp := range tt.expected {
+			if math.Abs(next-exp) < 0.01 {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			t.Errorf("nextSpeedByIntensity(%f, %d) = %f, want one of %v", tt.current, tt.level, next, tt.expected)
+		}
+	}
+}
+
+func TestModelUpdate_KeyMsg_LeftArrow_DecreasesIntensity(t *testing.T) {
+	m := model{
+		intensityLevel: 3,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	updated := result.(model)
+
+	if updated.intensityLevel != 2 {
+		t.Errorf("Expected intensity 2, got %d", updated.intensityLevel)
+	}
+}
+
+func TestModelUpdate_KeyMsg_RightArrow_IncreasesIntensity(t *testing.T) {
+	m := model{
+		intensityLevel: 2,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	updated := result.(model)
+
+	if updated.intensityLevel != 3 {
+		t.Errorf("Expected intensity 3, got %d", updated.intensityLevel)
+	}
+}
+
+func TestModelUpdate_KeyMsg_QuitKey_SendsQuit(t *testing.T) {
+	m := model{msgChan: make(chan tea.Msg, 10)}
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+
+	if cmd == nil {
+		t.Fatal("Expected quit command")
+	}
+}
+
+func TestModelUpdate_IntensityDownMsg_ClampsAt1(t *testing.T) {
+	m := model{
+		intensityLevel: 1,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	updated := result.(model)
+
+	if updated.intensityLevel != 1 {
+		t.Errorf("Expected intensity to clamp at 1, got %d", updated.intensityLevel)
+	}
+}
+
+func TestModelUpdate_IntensityUpMsg_ClampsAt5(t *testing.T) {
+	m := model{
+		intensityLevel: 5,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	updated := result.(model)
+
+	if updated.intensityLevel != 5 {
+		t.Errorf("Expected intensity to clamp at 5, got %d", updated.intensityLevel)
+	}
+}
+
+func TestModelUpdate_TickMsg_UsesCurrentIntensity(t *testing.T) {
+	m := model{
+		intensityLevel: 5,
+		targetSpeed:    1.0,
+		connected:      true,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(TickMsg(time.Now()))
+	updated := result.(model)
+
+	// Level 5 only produces 0.8 or 1.0
+	if updated.targetSpeed != 0.8 && updated.targetSpeed != 1.0 {
+		t.Errorf("Expected targetSpeed 0.8 or 1.0 for level 5, got %f", updated.targetSpeed)
+	}
+}
+
+func TestModelView_DisplaysIntensityLevel(t *testing.T) {
+	m := model{
+		connected:       true,
+		speed:           0.8,
+		intensityLevel:  3,
+		nextSpeedChange: time.Now().Add(2 * time.Minute),
+		msgChan:         make(chan tea.Msg, 10),
+	}
+
+	view := m.View()
+
+	if !strings.Contains(view, "3/5") {
+		t.Errorf("Expected view to contain '3/5', got: %s", view)
+	}
+}
+
+func TestModelView_IntensityLevelFormatting(t *testing.T) {
+	tests := []struct {
+		level    int
+		expected string
+	}{
+		{1, "1/5"},
+		{2, "2/5"},
+		{3, "3/5"},
+		{4, "4/5"},
+		{5, "5/5"},
+	}
+
+	for _, tt := range tests {
+		m := model{
+			connected:       true,
+			speed:           0.8,
+			intensityLevel:  tt.level,
+			nextSpeedChange: time.Now().Add(2 * time.Minute),
+			msgChan:         make(chan tea.Msg, 10),
+		}
+
+		view := m.View()
+		if !strings.Contains(view, tt.expected) {
+			t.Errorf("Expected view to contain '%s' for level %d, got: %s", tt.expected, tt.level, view)
+		}
+	}
+}
+
+func TestModelUpdate_IntensityChange_ClampsSpeed_0_6_To_Level5(t *testing.T) {
+	m := model{
+		intensityLevel: 1,
+		targetSpeed:    0.6,
+		connected:      true,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyRight})
+	result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyRight})
+	updated, _ := result.(model).Update(tea.KeyMsg{Type: tea.KeyRight})
+	final := updated.(model)
+
+	if final.intensityLevel != 5 {
+		t.Errorf("Expected intensity 5, got %d", final.intensityLevel)
+	}
+	if math.Abs(final.targetSpeed-0.8) > 0.01 {
+		t.Errorf("Expected targetSpeed 0.8 (clamped from 0.6), got %f", final.targetSpeed)
+	}
+}
+
+func TestModelUpdate_IntensityChange_ClampsSpeed_1_0_To_Level1(t *testing.T) {
+	m := model{
+		intensityLevel: 5,
+		targetSpeed:    1.0,
+		connected:      true,
+		msgChan:        make(chan tea.Msg, 10),
+	}
+
+	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyLeft})
+	result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyLeft})
+	updated, _ := result.(model).Update(tea.KeyMsg{Type: tea.KeyLeft})
+	final := updated.(model)
+
+	if final.intensityLevel != 1 {
+		t.Errorf("Expected intensity 1, got %d", final.intensityLevel)
+	}
+	if math.Abs(final.targetSpeed-0.8) > 0.01 {
+		t.Errorf("Expected targetSpeed 0.8 (clamped from 1.0), got %f", final.targetSpeed)
+	}
+}
+
+func TestModelUpdate_IntensityChange_KeepsValidSpeed(t *testing.T) {
+	tests := []struct {
+		name          string
+		startLevel    int
+		startSpeed    float64
+		endLevel      int
+		expectedSpeed float64
+	}{
+		{"0.6 valid for level 2", 1, 0.6, 2, 0.6},
+		{"0.8 valid for all", 3, 0.8, 5, 0.8},
+		{"1.0 valid for level 4", 5, 1.0, 4, 1.0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := model{
+				intensityLevel: tt.startLevel,
+				targetSpeed:    tt.startSpeed,
+				connected:      true,
+				msgChan:        make(chan tea.Msg, 10),
+			}
+
+			// Navigate to end level
+			var result tea.Model = m
+			if tt.endLevel > tt.startLevel {
+				for i := tt.startLevel; i < tt.endLevel; i++ {
+					result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyRight})
+				}
+			} else {
+				for i := tt.startLevel; i > tt.endLevel; i-- {
+					result, _ = result.(model).Update(tea.KeyMsg{Type: tea.KeyLeft})
+				}
+			}
+
+			final := result.(model)
+			if math.Abs(final.targetSpeed-tt.expectedSpeed) > 0.01 {
+				t.Errorf("Expected targetSpeed %f, got %f", tt.expectedSpeed, final.targetSpeed)
+			}
+		})
+	}
+}
