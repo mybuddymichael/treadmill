@@ -5,6 +5,7 @@ go 1.24.2
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
+	pgregory.net/rapid v1.2.0
 	tinygo.org/x/bluetooth v0.9.0
 )
 

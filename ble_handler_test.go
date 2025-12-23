@@ -25,6 +25,22 @@ func TestEncodeSpeedCommand_0_8mph(t *testing.T) {
 	}
 }
 
+func TestEncodePauseCommand(t *testing.T) {
+	cmd := encodePauseCommand()
+	expected := []byte{0x08, 0x02}
+	if !bytes.Equal(cmd, expected) {
+		t.Errorf("Expected %v, got %v", expected, cmd)
+	}
+}
+
+func TestEncodeStartResumeCommand(t *testing.T) {
+	cmd := encodeStartResumeCommand()
+	expected := []byte{0x07}
+	if !bytes.Equal(cmd, expected) {
+		t.Errorf("Expected %v, got %v", expected, cmd)
+	}
+}
+
 func TestEncodeSpeedCommand_RoundTrip(t *testing.T) {
 	testCases := []float64{0.5, 0.6, 0.8, 1.0}
 	for _, mph := range testCases {

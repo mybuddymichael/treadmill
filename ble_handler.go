@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+var hundredthKPHPerMPH = 160.934
 
 // notifiable abstracts notification subscription for testing.
 type notifiable interface {
@@ -33,9 +36,27 @@ func connectDevice(addrStr string) (*bluetooth.Device, error) {
 // encodeSpeedCommand converts mph to FTMS speed command bytes.
 // Returns [0x02, low_byte, high_byte] where speed is in 0.01 km/h units.
 func encodeSpeedCommand(mph float64) []byte {
-	kmh := mph * 1.60934
-	value := int(kmh * 100)
-	return []byte{0x02, byte(value & 0xFF), byte(value >> 8)}
+	value := mph * hundredthKPHPerMPH
+	if value < 0 {
+		value = 0
+	}
+	if value > float64(^uint16(0)) {
+		value = float64(^uint16(0))
+	}
+
+	cmd := []byte{0x02, 0x00, 0x00}
+	binary.LittleEndian.PutUint16(cmd[1:], uint16(value))
+	return cmd
+}
+
+// encodeStartResumeCommand returns the FTMS Start or Resume opcode.
+func encodeStartResumeCommand() []byte {
+	return []byte{0x07}
+}
+
+// encodePauseCommand returns the FTMS Stop or Pause opcode with Pause parameter.
+func encodePauseCommand() []byte {
+	return []byte{0x08, 0x02}
 }
 
 // decodeTreadmillSpeed decodes 2-byte FTMS speed to mph.
@@ -47,8 +68,7 @@ func decodeTreadmillSpeed(data []byte) (float64, error) {
 	}
 
 	value := int(data[0]) | (int(data[1]) << 8)
-	kmh := float64(value) / 100.0
-	mph := kmh / 1.60934
+	mph := float64(value) / hundredthKPHPerMPH
 
 	return mph, nil
 }

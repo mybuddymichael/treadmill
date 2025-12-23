@@ -40,8 +40,14 @@ const (
 	ftmsTreadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
 	treadmillAddress      = "12345678-1234-1234-1234-1234567890AB"
 
-	speedTickInterval = 3 * time.Minute
-	countdownInterval = 1 * time.Second
+	defaultCheckInterval = 3 * time.Minute
+	minCheckInterval     = 30 * time.Second
+	maxCheckInterval     = 10 * time.Minute
+	checkIntervalStep    = 30 * time.Second
+	countdownInterval    = 1 * time.Second
+	pauseChance          = 0.2
+	minSpeedMPH          = 0.6
+	maxSpeedMPH          = 1.8
 )
 
 type model struct {
@@ -55,6 +61,8 @@ type model struct {
 	msgChan         chan tea.Msg
 	controlChar     *bluetooth.DeviceCharacteristic
 	nextSpeedChange time.Time
+	checkInterval   time.Duration
+	tickGeneration  int
 	intensityLevel  int
 }
 
@@ -62,17 +70,28 @@ func newModel() model {
 	return model{
 		msgChan:        make(chan tea.Msg, 10),
 		targetSpeed:    0.8,
+		checkInterval:  defaultCheckInterval,
 		intensityLevel: 1,
 	}
 }
 
 // TickMsg is sent every 3 minutes to change speed.
-type TickMsg time.Time
+type TickMsg struct {
+	At         time.Time
+	Generation int
+}
 
 // speedTick returns a command that fires TickMsg after 3 minutes.
 func speedTick() tea.Cmd {
-	return tea.Tick(speedTickInterval, func(t time.Time) tea.Msg {
-		return TickMsg(t)
+	return speedTickAfter(defaultCheckInterval, 0)
+}
+
+func speedTickAfter(interval time.Duration, generation int) tea.Cmd {
+	return tea.Tick(interval, func(t time.Time) tea.Msg {
+		return TickMsg{
+			At:         t,
+			Generation: generation,
+		}
 	})
 }
 
@@ -131,101 +150,83 @@ func nextSpeedMarkov(current float64) float64 {
 	return 1.0
 }
 
-// nextSpeedLevel1 returns next speed for intensity level 1.
-// 80% -> 0.6mph, 20% -> 0.8mph
-func nextSpeedLevel1(_ float64) float64 {
-	// nolint: gosec
-	r := rand.Float64()
-	if r < 0.80 {
-		return 0.6
-	}
-	return 0.8
+// levelSpeeds defines the speeds available at each intensity level.
+// Level 1: {0.6, 0.8}, Levels 2-6: {low, mid, high}, Level 7: {1.6, 1.8}
+var levelSpeeds = map[int][]float64{
+	1: {0.6, 0.8},
+	2: {0.6, 0.8, 1.0},
+	3: {0.8, 1.0, 1.2},
+	4: {1.0, 1.2, 1.4},
+	5: {1.2, 1.4, 1.6},
+	6: {1.4, 1.6, 1.8},
+	7: {1.6, 1.8},
 }
 
-// nextSpeedLevel2 returns next speed for intensity level 2.
-// 50% -> 0.6mph, 30% -> 0.8mph, 20% -> 1.0mph
-func nextSpeedLevel2(_ float64) float64 {
+// nextSpeedByIntensity returns the next speed for the given intensity level.
+// Edge levels (1, 7): 75% center, 25% edge
+// Middle levels (2-6): 25% low, 50% mid, 25% high
+func nextSpeedByIntensity(_ float64, level int) float64 {
+	// math/rand is acceptable here: we're generating treadmill speed patterns for UX variety,
+	// not security-critical operations. Cryptographic randomness is unnecessary overhead.
 	// nolint: gosec
-	r := rand.Float64()
-	if r < 0.50 {
-		return 0.6
-	}
-	if r < 0.80 {
-		return 0.8
-	}
-	return 1.0
+	return nextSpeedByIntensityRoll(rand.Float64(), level)
 }
 
-// nextSpeedLevel3 returns next speed for intensity level 3.
-// 25% -> 0.6mph, 50% -> 0.8mph, 25% -> 1.0mph
-func nextSpeedLevel3(_ float64) float64 {
-	// nolint: gosec
-	r := rand.Float64()
-	if r < 0.25 {
-		return 0.6
+func nextSpeedByIntensityRoll(roll float64, level int) float64 {
+	speeds, ok := levelSpeeds[level]
+	if !ok {
+		speeds = levelSpeeds[1]
 	}
-	if r < 0.75 {
-		return 0.8
+
+	if len(speeds) == 2 {
+		if level == 1 {
+			if roll < 0.667 {
+				return speeds[0]
+			}
+			return speeds[1]
+		}
+		// Level 7: 50% / 50%
+		if roll < 0.5 {
+			return speeds[0]
+		}
+		return speeds[1]
 	}
-	return 1.0
+
+	// 3 speeds: 33% / 33% / 33%
+	if roll < 0.333 {
+		return speeds[0]
+	}
+	if roll < 0.667 {
+		return speeds[1]
+	}
+	return speeds[2]
 }
 
-// nextSpeedLevel4 returns next speed for intensity level 4.
-// 20% -> 0.6mph, 30% -> 0.8mph, 50% -> 1.0mph
-func nextSpeedLevel4(_ float64) float64 {
-	// nolint: gosec
-	r := rand.Float64()
-	if r < 0.20 {
-		return 0.6
+func chooseNextSpeed(level int, checkInterval time.Duration, pauseRoll float64, speedRoll float64) (float64, time.Duration) {
+	if pauseRoll < pauseChance {
+		return 0, checkInterval
 	}
-	if r < 0.50 {
-		return 0.8
-	}
-	return 1.0
-}
 
-// nextSpeedLevel5 returns next speed for intensity level 5.
-// 20% -> 0.8mph, 80% -> 1.0mph
-func nextSpeedLevel5(_ float64) float64 {
-	// nolint: gosec
-	r := rand.Float64()
-	if r < 0.20 {
-		return 0.8
-	}
-	return 1.0
-}
-
-// nextSpeedByIntensity dispatches to the appropriate level function.
-func nextSpeedByIntensity(current float64, level int) float64 {
-	switch level {
-	case 1:
-		return nextSpeedLevel1(current)
-	case 2:
-		return nextSpeedLevel2(current)
-	case 3:
-		return nextSpeedLevel3(current)
-	case 4:
-		return nextSpeedLevel4(current)
-	case 5:
-		return nextSpeedLevel5(current)
-	default:
-		return nextSpeedLevel1(current)
-	}
+	return nextSpeedByIntensityRoll(speedRoll, level), checkInterval
 }
 
 // clampSpeedForIntensity adjusts speed to valid range for intensity level.
-// Only moves ±0.2 mph at a time.
+// Clamps to nearest valid speed for the level.
 func clampSpeedForIntensity(current float64, level int) float64 {
-	// Level 1: {0.6, 0.8} - if at 1.0, clamp down to 0.8
-	if level == 1 && current == 1.0 {
-		return 0.8
+	speeds, ok := levelSpeeds[level]
+	if !ok {
+		speeds = levelSpeeds[1]
 	}
-	// Level 5: {0.8, 1.0} - if at 0.6, clamp up to 0.8
-	if level == 5 && current == 0.6 {
-		return 0.8
+
+	minSpeed := speeds[0]
+	maxSpeed := speeds[len(speeds)-1]
+
+	if current < minSpeed {
+		return minSpeed
 	}
-	// Levels 2-4: {0.6, 0.8, 1.0} - all speeds valid
-	// 0.8 is valid for all levels
+	if current > maxSpeed {
+		return maxSpeed
+	}
 	return current
 }
 
@@ -238,12 +239,47 @@ func listenToMessages(msgChan chan tea.Msg) tea.Cmd {
 	}
 }
 
+func clampCheckInterval(interval time.Duration) time.Duration {
+	if interval < minCheckInterval {
+		return minCheckInterval
+	}
+	if interval > maxCheckInterval {
+		return maxCheckInterval
+	}
+	return interval
+}
+
+func clampGlobalSpeed(speed float64) float64 {
+	if speed < minSpeedMPH {
+		return minSpeedMPH
+	}
+	if speed > maxSpeedMPH {
+		return maxSpeedMPH
+	}
+	return speed
+}
+
+func writeSpeedCommand(controlChar *bluetooth.DeviceCharacteristic, speed float64) error {
+	safeSpeed := clampGlobalSpeed(speed)
+	if _, err := controlChar.Write(encodeStartResumeCommand()); err != nil {
+		return fmt.Errorf("start/resume write failed: %w", err)
+	}
+	if _, err := controlChar.Write(encodeSpeedCommand(safeSpeed)); err != nil {
+		return fmt.Errorf("speed write failed: %w", err)
+	}
+	return nil
+}
+
 func (m model) Init() tea.Cmd {
 	return tea.Batch(InitBLEConnection(m.msgChan), listenToMessages(m.msgChan))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
+	if m.checkInterval == 0 {
+		m.checkInterval = defaultCheckInterval
+	}
+	m.checkInterval = clampCheckInterval(m.checkInterval)
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -252,8 +288,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.connected = true
 		m.err = nil
 		m.controlChar = msg.ControlChar
-		m.nextSpeedChange = time.Now().Add(speedTickInterval)
-		cmds = append(cmds, tea.Batch(speedTick(), countdownEvery()))
+		m.nextSpeedChange = time.Now().Add(m.checkInterval)
+		m.tickGeneration++
+		cmds = append(cmds, tea.Batch(speedTickAfter(m.checkInterval, m.tickGeneration), countdownEvery()))
 	case BLEStatusMsg:
 		m.speed = msg.Speed
 		m.lastUpdate = msg.Timestamp
@@ -262,27 +299,44 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case BLEErrorMsg:
 		m.err = msg.Err
 		m.connected = false
+		m.controlChar = nil
+		m.nextSpeedChange = time.Time{}
+		m.tickGeneration++
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyLeft:
 			if m.intensityLevel > 1 {
 				m.intensityLevel--
-				m.targetSpeed = clampSpeedForIntensity(m.speed, m.intensityLevel)
-				if m.controlChar != nil {
-					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
-						m.err = fmt.Errorf("speed write failed: %w", err)
+				m.targetSpeed = clampGlobalSpeed(clampSpeedForIntensity(m.speed, m.intensityLevel))
+				if m.connected && m.controlChar != nil {
+					if err := writeSpeedCommand(m.controlChar, m.targetSpeed); err != nil {
+						m.err = err
 					}
 				}
 			}
 		case tea.KeyRight:
-			if m.intensityLevel < 5 {
+			if m.intensityLevel < 7 {
 				m.intensityLevel++
-				m.targetSpeed = clampSpeedForIntensity(m.speed, m.intensityLevel)
-				if m.controlChar != nil {
-					if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
-						m.err = fmt.Errorf("speed write failed: %w", err)
+				m.targetSpeed = clampGlobalSpeed(clampSpeedForIntensity(m.speed, m.intensityLevel))
+				if m.connected && m.controlChar != nil {
+					if err := writeSpeedCommand(m.controlChar, m.targetSpeed); err != nil {
+						m.err = err
 					}
 				}
+			}
+		case tea.KeyUp:
+			m.checkInterval = clampCheckInterval(m.checkInterval + checkIntervalStep)
+			if m.connected {
+				m.nextSpeedChange = time.Now().Add(m.checkInterval)
+				m.tickGeneration++
+				cmds = append(cmds, speedTickAfter(m.checkInterval, m.tickGeneration))
+			}
+		case tea.KeyDown:
+			m.checkInterval = clampCheckInterval(m.checkInterval - checkIntervalStep)
+			if m.connected {
+				m.nextSpeedChange = time.Now().Add(m.checkInterval)
+				m.tickGeneration++
+				cmds = append(cmds, speedTickAfter(m.checkInterval, m.tickGeneration))
 			}
 		case tea.KeyRunes:
 			if len(msg.Runes) > 0 && msg.Runes[0] == 'q' {
@@ -290,14 +344,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case TickMsg:
-		m.targetSpeed = nextSpeedByIntensity(m.targetSpeed, m.intensityLevel)
-		if m.controlChar != nil {
-			if _, err := m.controlChar.Write(encodeSpeedCommand(m.targetSpeed)); err != nil {
-				m.err = fmt.Errorf("speed write failed: %w", err)
+		if !m.connected {
+			break
+		}
+		if msg.Generation != m.tickGeneration {
+			break
+		}
+		// math/rand is acceptable here: we're generating treadmill speed patterns for UX variety,
+		// not security-critical operations. Cryptographic randomness is unnecessary overhead.
+		// nolint: gosec
+		nextSpeed, nextInterval := chooseNextSpeed(m.intensityLevel, m.checkInterval, rand.Float64(), rand.Float64())
+		m.targetSpeed = nextSpeed
+		if m.connected && m.controlChar != nil {
+			if m.targetSpeed == 0 {
+				if _, err := m.controlChar.Write(encodePauseCommand()); err != nil {
+					m.err = fmt.Errorf("pause write failed: %w", err)
+				}
+			} else {
+				m.targetSpeed = clampGlobalSpeed(m.targetSpeed)
+				if err := writeSpeedCommand(m.controlChar, m.targetSpeed); err != nil {
+					m.err = err
+				}
 			}
 		}
-		m.nextSpeedChange = time.Now().Add(speedTickInterval)
-		cmds = append(cmds, speedTick())
+		m.nextSpeedChange = time.Now().Add(nextInterval)
+		m.tickGeneration++
+		cmds = append(cmds, speedTickAfter(nextInterval, m.tickGeneration))
 	case CountdownMsg:
 		// Trigger UI refresh
 		cmds = append(cmds, countdownEvery())
@@ -309,17 +381,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func getDistributionText(level int) string {
 	switch level {
 	case 1:
-		return "0.6mph: 80% | 0.8mph: 20%"
+		return "Stopped: 20% | 0.6mph: 40% | 0.8mph: 40%"
 	case 2:
-		return "0.6mph: 50% | 0.8mph: 30% | 1.0mph: 20%"
+		return "Stopped: 20% | 0.6mph: 27% | 0.8mph: 27% | 1.0mph: 27%"
 	case 3:
-		return "0.6mph: 25% | 0.8mph: 50% | 1.0mph: 25%"
+		return "Stopped: 20% | 0.8mph: 27% | 1.0mph: 27% | 1.2mph: 27%"
 	case 4:
-		return "0.6mph: 20% | 0.8mph: 30% | 1.0mph: 50%"
+		return "Stopped: 20% | 1.0mph: 27% | 1.2mph: 27% | 1.4mph: 27%"
 	case 5:
-		return "0.8mph: 20% | 1.0mph: 80%"
+		return "Stopped: 20% | 1.2mph: 27% | 1.4mph: 27% | 1.6mph: 27%"
+	case 6:
+		return "Stopped: 20% | 1.4mph: 27% | 1.6mph: 27% | 1.8mph: 27%"
+	case 7:
+		return "Stopped: 20% | 1.6mph: 40% | 1.8mph: 40%"
 	default:
-		return "0.6mph: 80% | 0.8mph: 20%"
+		return "Stopped: 20% | 0.6mph: 40% | 0.8mph: 40%"
 	}
 }
 
@@ -336,7 +412,7 @@ func (m model) View() string {
 		secs := int(remaining.Seconds()) % 60
 		mainLine := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("2")).
-			Render(fmt.Sprintf("Speed: %.1f mph | Intensity: %d/5 | Next: %02d:%02d", m.speed, m.intensityLevel, mins, secs))
+			Render(fmt.Sprintf("Speed: %.1f mph | Intensity: %d/7 | Next: %02d:%02d", m.speed, m.intensityLevel, mins, secs))
 		distLine := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("8")).
 			Render(getDistributionText(m.intensityLevel))
