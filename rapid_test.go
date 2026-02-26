@@ -103,18 +103,30 @@ func TestProperty_Markov_TransitionValidity(t *testing.T) {
 	})
 }
 
-// TestProperty_ClampSpeed_Idempotency validates clamping idempotency:
-// clampSpeedForIntensity(clampSpeedForIntensity(x, l), l) = clampSpeedForIntensity(x, l)
-func TestProperty_ClampSpeed_Idempotency(t *testing.T) {
+// TestProperty_SpeedForIntensityChange_Deterministic validates deterministic
+// speed selection for each intensity level.
+func TestProperty_SpeedForIntensityChange_Deterministic(t *testing.T) {
+	valid := map[float64]bool{
+		0.6: true,
+		0.8: true,
+		1.0: true,
+		1.2: true,
+		1.4: true,
+		1.6: true,
+		1.8: true,
+	}
+
 	rapid.Check(t, func(t *rapid.T) {
-		speed := rapid.Float64Range(0.6, 1.8).Draw(t, "speed")
-		level := rapid.IntRange(1, 7).Draw(t, "level")
+		level := rapid.IntRange(-5, 12).Draw(t, "level")
 
-		clamped1 := clampSpeedForIntensity(speed, level)
-		clamped2 := clampSpeedForIntensity(clamped1, level)
+		chosen1 := speedForIntensityChange(level)
+		chosen2 := speedForIntensityChange(level)
 
-		if clamped1 != clamped2 {
-			t.Fatalf("clamping not idempotent: speed=%f, level=%d, first=%f, second=%f", speed, level, clamped1, clamped2)
+		if !valid[chosen1] {
+			t.Fatalf("speedForIntensityChange(%d) = %f not in valid deterministic set", level, chosen1)
+		}
+		if chosen1 != chosen2 {
+			t.Fatalf("speedForIntensityChange(%d) not deterministic: %f then %f", level, chosen1, chosen2)
 		}
 	})
 }

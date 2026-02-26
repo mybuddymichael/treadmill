@@ -210,24 +210,25 @@ func chooseNextSpeed(level int, checkInterval time.Duration, pauseRoll float64, 
 	return nextSpeedByIntensityRoll(speedRoll, level), checkInterval
 }
 
-// clampSpeedForIntensity adjusts speed to valid range for intensity level.
-// Clamps to nearest valid speed for the level.
-func clampSpeedForIntensity(current float64, level int) float64 {
+// speedForIntensityChange returns the deterministic speed to apply when
+// intensity changes. 3-speed levels use the middle preset. Level 1 uses the
+// lower preset, and level 7 uses the upper preset.
+func speedForIntensityChange(level int) float64 {
 	speeds, ok := levelSpeeds[level]
 	if !ok {
 		speeds = levelSpeeds[1]
 	}
 
-	minSpeed := speeds[0]
-	maxSpeed := speeds[len(speeds)-1]
-
-	if current < minSpeed {
-		return minSpeed
+	if len(speeds) == 0 {
+		return minSpeedMPH
 	}
-	if current > maxSpeed {
-		return maxSpeed
+	if len(speeds) == 2 {
+		if level == 7 {
+			return speeds[len(speeds)-1]
+		}
+		return speeds[0]
 	}
-	return current
+	return speeds[len(speeds)/2]
 }
 
 // listenToMessages returns a command that blocks reading from msgChan and returns the message.
@@ -307,7 +308,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyLeft:
 			if m.intensityLevel > 1 {
 				m.intensityLevel--
-				m.targetSpeed = clampGlobalSpeed(clampSpeedForIntensity(m.speed, m.intensityLevel))
+				m.targetSpeed = clampGlobalSpeed(speedForIntensityChange(m.intensityLevel))
 				if m.connected && m.controlChar != nil {
 					if err := writeSpeedCommand(m.controlChar, m.targetSpeed); err != nil {
 						m.err = err
@@ -317,7 +318,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyRight:
 			if m.intensityLevel < 7 {
 				m.intensityLevel++
-				m.targetSpeed = clampGlobalSpeed(clampSpeedForIntensity(m.speed, m.intensityLevel))
+				m.targetSpeed = clampGlobalSpeed(speedForIntensityChange(m.intensityLevel))
 				if m.connected && m.controlChar != nil {
 					if err := writeSpeedCommand(m.controlChar, m.targetSpeed); err != nil {
 						m.err = err

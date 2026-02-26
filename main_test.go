@@ -563,6 +563,8 @@ func TestNextSpeedByIntensity_AllLevels(t *testing.T) {
 func TestModelUpdate_KeyMsg_LeftArrow_DecreasesIntensity(t *testing.T) {
 	m := model{
 		intensityLevel: 3,
+		speed:          1.8,
+		targetSpeed:    1.6,
 		msgChan:        make(chan tea.Msg, 10),
 	}
 
@@ -572,11 +574,16 @@ func TestModelUpdate_KeyMsg_LeftArrow_DecreasesIntensity(t *testing.T) {
 	if updated.intensityLevel != 2 {
 		t.Errorf("Expected intensity 2, got %d", updated.intensityLevel)
 	}
+	if math.Abs(updated.targetSpeed-0.8) > 0.01 {
+		t.Errorf("Expected targetSpeed 0.8 for level 2, got %f", updated.targetSpeed)
+	}
 }
 
 func TestModelUpdate_KeyMsg_RightArrow_IncreasesIntensity(t *testing.T) {
 	m := model{
 		intensityLevel: 2,
+		speed:          0.6,
+		targetSpeed:    0.8,
 		msgChan:        make(chan tea.Msg, 10),
 	}
 
@@ -585,6 +592,9 @@ func TestModelUpdate_KeyMsg_RightArrow_IncreasesIntensity(t *testing.T) {
 
 	if updated.intensityLevel != 3 {
 		t.Errorf("Expected intensity 3, got %d", updated.intensityLevel)
+	}
+	if math.Abs(updated.targetSpeed-1.0) > 0.01 {
+		t.Errorf("Expected targetSpeed 1.0 for level 3, got %f", updated.targetSpeed)
 	}
 }
 
@@ -821,7 +831,7 @@ func TestModelView_IntensityLevelFormatting(t *testing.T) {
 	}
 }
 
-func TestModelUpdate_IntensityChange_ClampsSpeed_0_6_To_Level7(t *testing.T) {
+func TestModelUpdate_IntensityChange_SetsLevel7UpperPresetOnIncrease(t *testing.T) {
 	m := model{
 		intensityLevel: 1,
 		targetSpeed:    0.6,
@@ -842,13 +852,12 @@ func TestModelUpdate_IntensityChange_ClampsSpeed_0_6_To_Level7(t *testing.T) {
 	if final.intensityLevel != 7 {
 		t.Errorf("Expected intensity 7, got %d", final.intensityLevel)
 	}
-	// Speed should be clamped to level 7's valid range {1.6, 1.8}
-	if final.targetSpeed != 1.6 && final.targetSpeed != 1.8 {
-		t.Errorf("Expected targetSpeed 1.6 or 1.8 (clamped to level 7 range), got %f", final.targetSpeed)
+	if math.Abs(final.targetSpeed-1.8) > 0.01 {
+		t.Errorf("Expected targetSpeed 1.8 for level 7 upper preset on increase, got %f", final.targetSpeed)
 	}
 }
 
-func TestModelUpdate_IntensityChange_ClampsSpeed_1_8_To_Level1(t *testing.T) {
+func TestModelUpdate_IntensityChange_SetsLevel1LowerPreset(t *testing.T) {
 	m := model{
 		intensityLevel: 7,
 		targetSpeed:    1.8,
@@ -869,30 +878,32 @@ func TestModelUpdate_IntensityChange_ClampsSpeed_1_8_To_Level1(t *testing.T) {
 	if final.intensityLevel != 1 {
 		t.Errorf("Expected intensity 1, got %d", final.intensityLevel)
 	}
-	// Speed should be clamped to level 1's valid range {0.6, 0.8}
-	if final.targetSpeed != 0.6 && final.targetSpeed != 0.8 {
-		t.Errorf("Expected targetSpeed 0.6 or 0.8 (clamped to level 1 range), got %f", final.targetSpeed)
+	if math.Abs(final.targetSpeed-0.6) > 0.01 {
+		t.Errorf("Expected targetSpeed 0.6 for level 1 lower preset, got %f", final.targetSpeed)
 	}
 }
 
-func TestModelUpdate_IntensityChange_KeepsValidSpeed(t *testing.T) {
+func TestModelUpdate_IntensityChange_UsesDeterministicLevelSpeed(t *testing.T) {
 	tests := []struct {
-		name          string
-		startLevel    int
-		startSpeed    float64
-		endLevel      int
-		expectedSpeed float64
+		name        string
+		startLevel  int
+		startSpeed  float64
+		startTarget float64
+		endLevel    int
+		expected    float64
 	}{
-		{"0.8 valid for levels 1-3", 1, 0.8, 3, 0.8},
-		{"1.0 valid for levels 2-4", 2, 1.0, 4, 1.0},
-		{"1.4 valid for levels 4-6", 4, 1.4, 6, 1.4},
+		{"right sets level 3 middle", 2, 0.6, 0.8, 3, 1.0},
+		{"right sets level 6 middle", 5, 1.2, 1.4, 6, 1.6},
+		{"right sets level 7 upper preset", 6, 1.4, 1.6, 7, 1.8},
+		{"left sets level 4 middle", 5, 1.8, 1.6, 4, 1.2},
+		{"left sets level 1 lower preset", 2, 1.0, 0.8, 1, 0.6},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := model{
 				intensityLevel: tt.startLevel,
-				targetSpeed:    tt.startSpeed,
+				targetSpeed:    tt.startTarget,
 				speed:          tt.startSpeed,
 				connected:      true,
 				msgChan:        make(chan tea.Msg, 10),
@@ -911,10 +922,34 @@ func TestModelUpdate_IntensityChange_KeepsValidSpeed(t *testing.T) {
 			}
 
 			final := result.(model)
-			if math.Abs(final.targetSpeed-tt.expectedSpeed) > 0.01 {
-				t.Errorf("Expected targetSpeed %f, got %f", tt.expectedSpeed, final.targetSpeed)
+			if math.Abs(final.targetSpeed-tt.expected) > 0.01 {
+				t.Errorf("Expected targetSpeed %f, got %f", tt.expected, final.targetSpeed)
 			}
 		})
+	}
+}
+
+func TestSpeedForIntensityChange(t *testing.T) {
+	tests := []struct {
+		level    int
+		expected float64
+	}{
+		{1, 0.6},
+		{2, 0.8},
+		{3, 1.0},
+		{4, 1.2},
+		{5, 1.4},
+		{6, 1.6},
+		{7, 1.8},
+		{0, 0.6},
+		{99, 0.6},
+	}
+
+	for _, tt := range tests {
+		got := speedForIntensityChange(tt.level)
+		if math.Abs(got-tt.expected) > 0.01 {
+			t.Errorf("speedForIntensityChange(%d) = %f, want %f", tt.level, got, tt.expected)
+		}
 	}
 }
 
@@ -999,13 +1034,11 @@ func TestModelView_DisplaysDistribution(t *testing.T) {
 	}
 }
 
-func TestModelUpdate_IntensityChange_UsesActualSpeed_NotTargetSpeed(t *testing.T) {
-	// Simulates: targetSpeed is 0.8 (from initialization), but actual speed is 0.6
-	// When increasing intensity from 1->2, should preserve actual speed (0.6), not targetSpeed (0.8)
+func TestModelUpdate_IntensityChange_UsesLevelSpeed_NotActualOrTarget(t *testing.T) {
 	m := model{
 		intensityLevel: 1,
-		targetSpeed:    0.8, // stale target
-		speed:          0.6, // actual current speed
+		targetSpeed:    0.8,
+		speed:          1.8,
 		connected:      true,
 		msgChan:        make(chan tea.Msg, 10),
 	}
@@ -1016,7 +1049,7 @@ func TestModelUpdate_IntensityChange_UsesActualSpeed_NotTargetSpeed(t *testing.T
 	if updated.intensityLevel != 2 {
 		t.Errorf("Expected intensity 2, got %d", updated.intensityLevel)
 	}
-	if math.Abs(updated.targetSpeed-0.6) > 0.01 {
-		t.Errorf("Expected targetSpeed to be 0.6 (from actual speed), got %f", updated.targetSpeed)
+	if math.Abs(updated.targetSpeed-0.8) > 0.01 {
+		t.Errorf("Expected targetSpeed to be 0.8 (level 2 speed), got %f", updated.targetSpeed)
 	}
 }
