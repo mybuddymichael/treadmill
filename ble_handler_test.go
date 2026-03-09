@@ -179,7 +179,7 @@ func TestSubscribeToNotifications_InvalidData(t *testing.T) {
 
 func TestInitBLEConnection_ReturnsCommand(t *testing.T) {
 	msgChan := make(chan tea.Msg, 10)
-	cmd := InitBLEConnection(msgChan)
+	cmd := InitBLEConnection(msgChan, testTreadmillAddress)
 
 	if cmd == nil {
 		t.Fatal("Expected non-nil command from InitBLEConnection()")

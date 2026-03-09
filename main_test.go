@@ -48,7 +48,7 @@ func TestConnectDevice_Success(t *testing.T) {
 	connector = mock
 
 	// Test
-	_, err := connectDevice("12345678-1234-1234-1234-1234567890AB")
+	_, err := connectDevice(testTreadmillAddress)
 	// Verify
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
@@ -65,9 +65,9 @@ func TestConnectDevice_ParsesAddress(t *testing.T) {
 	mock := &mockAdapter{device: &mockDevice{}}
 	connector = mock
 
-	_, _ = connectDevice("12345678-1234-1234-1234-1234567890AB")
+	_, _ = connectDevice(testTreadmillAddress)
 
-	expected := "f96ca48b-e191-d079-eac7-248a064a5d23"
+	expected := "12345678-1234-1234-1234-1234567890ab"
 	if mock.connectAddr.String() != expected {
 		t.Errorf("Address mismatch: got %s, want %s", mock.connectAddr.String(), expected)
 	}
@@ -80,7 +80,7 @@ func TestConnectDevice_ReturnsError(t *testing.T) {
 	mock := &mockAdapter{connectErr: fmt.Errorf("connection failed")}
 	connector = mock
 
-	_, err := connectDevice("12345678-1234-1234-1234-1234567890AB")
+	_, err := connectDevice(testTreadmillAddress)
 	if err == nil {
 		t.Fatal("Expected error, got nil")
 	}

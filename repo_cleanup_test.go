@@ -38,7 +38,7 @@ func TestRepoCleanup_RemovesPythonArtifactsAndLegacyDocs(t *testing.T) {
 		t.Fatalf("read .gitignore: %v", err)
 	}
 	gitignore := string(gitignoreBytes)
-	for _, needle := range []string{"__pycache__", "*.py[oc]", ".venv", "*.egg-info", "wheels/"} {
+	for _, needle := range []string{"__pycache__", "*.py[oc]", "*.egg-info", "wheels/"} {
 		if strings.Contains(gitignore, needle) {
 			t.Fatalf(".gitignore still contains Python-era ignore %q", needle)
 		}

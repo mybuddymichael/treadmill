@@ -38,7 +38,6 @@ const (
 	ftmsServiceUUID       = "00001826-0000-1000-8000-00805f9b34fb"
 	ftmsControlUUID       = "00002ad9-0000-1000-8000-00805f9b34fb"
 	ftmsTreadmillDataUUID = "00002acd-0000-1000-8000-00805f9b34fb"
-	treadmillAddress      = "12345678-1234-1234-1234-1234567890AB"
 
 	defaultCheckInterval = 3 * time.Minute
 	minCheckInterval     = 30 * time.Second
@@ -59,6 +58,7 @@ type model struct {
 	connected       bool
 	err             error
 	msgChan         chan tea.Msg
+	config          config
 	controlChar     *bluetooth.DeviceCharacteristic
 	nextSpeedChange time.Time
 	checkInterval   time.Duration
@@ -66,9 +66,10 @@ type model struct {
 	intensityLevel  int
 }
 
-func newModel() model {
+func newModel(cfg config) model {
 	return model{
 		msgChan:        make(chan tea.Msg, 10),
+		config:         cfg,
 		targetSpeed:    0.8,
 		checkInterval:  defaultCheckInterval,
 		intensityLevel: 1,
@@ -241,7 +242,7 @@ func writeSpeedCommand(controlChar *bluetooth.DeviceCharacteristic, speed float6
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(InitBLEConnection(m.msgChan), listenToMessages(m.msgChan))
+	return tea.Batch(InitBLEConnection(m.msgChan, m.config.TreadmillAddress), listenToMessages(m.msgChan))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -396,13 +397,19 @@ func (m model) View() string {
 }
 
 func main() {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load config: %v\n", err)
+		return
+	}
+
 	// Enable BLE stack and scan first
 	if err := adapter.Enable(); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to enable BLE: %v\n", err)
 		return
 	}
 
-	p := tea.NewProgram(newModel())
+	p := tea.NewProgram(newModel(cfg))
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Alas, there's been an error: %v", err)
 	}

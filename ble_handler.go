@@ -116,7 +116,7 @@ func subscribeToNotifications(char notifiable, msgChan chan tea.Msg) error {
 
 // InitBLEConnection connects to the treadmill and subscribes to notifications,
 // returning a Bubble Tea command.
-func InitBLEConnection(msgChan chan tea.Msg) tea.Cmd {
+func InitBLEConnection(msgChan chan tea.Msg, treadmillAddress string) tea.Cmd {
 	return func() tea.Msg {
 		// Scan briefly to populate device cache before connecting
 		found := false
