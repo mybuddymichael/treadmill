@@ -1,14 +1,21 @@
 # Treadmill Automation
 
-Go TUI for an FTMS-compatible walking pad.
+Walking pads are great, but they're monotonous. This program lets me randomly vary the speed of my bluetooth-connected walking treadmill. (I use a UREVO Strol 2E.)
 
-## Device
+## My device
 
 - Model: `URTM030`
-- Current address: `12345678-1234-1234-1234-1234567890AB`
-- Address is hardcoded in `main.go`
+- Bluetooth address: stored locally in `.env` as `TREADMILL_ADDRESS`
 
-## Run
+## Run the program
+
+Create a local config file first:
+
+```bash
+cp .env.example .env
+```
+
+Then set `TREADMILL_ADDRESS` in `.env`.
 
 ```bash
 mise run run
@@ -21,9 +28,9 @@ mise run build-dev
 ./tread
 ```
 
-## Behavior
+## What it does
 
-- Connects to the hardcoded treadmill over BLE
+- Connects to the configured treadmill address over bluetooth
 - Requests FTMS control, subscribes to treadmill data, shows current speed
 - Uses intensity levels `1..7`
 - Changes speed on a timer
@@ -35,7 +42,7 @@ mise run build-dev
 - `Up` / `Down`: increase or decrease change interval
 - `q`: quit
 
-## Speed Protocol
+## Speed protocol
 
 - FTMS service: `0x1826`
 - Treadmill data: `0x2ACD`
