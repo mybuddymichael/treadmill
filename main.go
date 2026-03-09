@@ -119,37 +119,6 @@ type BLEErrorMsg struct {
 	Err error
 }
 
-// nextSpeedMarkov returns the next speed based on a Markov chain transition.
-// From 0.6: 66.7% -> 0.6, 33.3% -> 0.8
-// From 0.8: 60% -> 0.6, 30% -> 0.8, 10% -> 1.0
-// From 1.0: 75% -> 0.8, 25% -> 1.0
-func nextSpeedMarkov(current float64) float64 {
-	// math/rand is acceptable here: we're generating treadmill speed patterns for UX variety,
-	// not security-critical operations. Cryptographic randomness is unnecessary overhead.
-	// nolint: gosec
-	r := rand.Float64()
-	if current == 0.6 {
-		if r < 0.667 {
-			return 0.6
-		}
-		return 0.8
-	}
-	if current == 0.8 {
-		if r < 0.60 {
-			return 0.6
-		}
-		if r < 0.90 {
-			return 0.8
-		}
-		return 1.0
-	}
-	// From 1.0
-	if r < 0.75 {
-		return 0.8
-	}
-	return 1.0
-}
-
 // levelSpeeds defines the speeds available at each intensity level.
 // Level 1: {0.6, 0.8}, Levels 2-6: {low, mid, high}, Level 7: {1.6, 1.8}
 var levelSpeeds = map[int][]float64{

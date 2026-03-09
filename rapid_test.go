@@ -54,9 +54,8 @@ func TestProperty_DecodeFTMSPayload_RoundTrip(t *testing.T) {
 	})
 }
 
-// TestProperty_SpeedSelection_DomainConstraints validates speed functions produce valid speeds for each level
+// TestProperty_SpeedSelection_DomainConstraints validates speed functions produce valid speeds for each level.
 func TestProperty_SpeedSelection_DomainConstraints(t *testing.T) {
-	// Valid speeds for each level
 	levelValidSpeeds := map[int]map[float64]bool{
 		1: {0.6: true, 0.8: true},
 		2: {0.6: true, 0.8: true, 1.0: true},
@@ -67,38 +66,14 @@ func TestProperty_SpeedSelection_DomainConstraints(t *testing.T) {
 		7: {1.6: true, 1.8: true},
 	}
 
-	markovValidSpeeds := map[float64]bool{0.6: true, 0.8: true, 1.0: true}
-
 	rapid.Check(t, func(t *rapid.T) {
-		current := rapid.SampledFrom([]float64{0.6, 0.8, 1.0}).Draw(t, "current")
+		current := rapid.Float64Range(0, 2).Draw(t, "current")
 		level := rapid.IntRange(1, 7).Draw(t, "level")
 
-		// Test Markov chain
-		markovNext := nextSpeedMarkov(current)
-		if !markovValidSpeeds[markovNext] {
-			t.Fatalf("nextSpeedMarkov(%f) = %f, not in valid set {0.6, 0.8, 1.0}", current, markovNext)
-		}
-
-		// Test intensity level selection - speed output depends on level, not input
 		levelNext := nextSpeedByIntensity(current, level)
 		validSpeeds := levelValidSpeeds[level]
 		if !validSpeeds[levelNext] {
 			t.Fatalf("nextSpeedByIntensity(%f, %d) = %f, not in valid set for level %d", current, level, levelNext, level)
-		}
-	})
-}
-
-// TestProperty_Markov_TransitionValidity validates no invalid transitions (max ±0.2 mph jumps)
-func TestProperty_Markov_TransitionValidity(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		current := rapid.SampledFrom([]float64{0.6, 0.8, 1.0}).Draw(t, "current")
-
-		next := nextSpeedMarkov(current)
-		delta := math.Abs(next - current)
-
-		// Allow up to 0.2 mph transitions (accounting for floating point precision)
-		if delta > 0.201 {
-			t.Fatalf("invalid transition: %f -> %f (delta=%f exceeds 0.2)", current, next, delta)
 		}
 	})
 }
